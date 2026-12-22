@@ -1,6 +1,6 @@
 # KernelProof
 
-Check whether two **source strings** describe the same mathematical tensor operation, or ask a model to propose and repair a Triton kernel until Lean verifies it. Local, CPU-only verification, no runtime Python dependencies. This is a small verifier for a specified fragment, not a verifier for arbitrary Python or compiled GPU code.
+Check whether two **source strings** describe the same mathematical tensor operation, or ask a model to propose and repair a Triton or CUDA C++ kernel until Lean verifies it. Local, CPU-only verification, no runtime Python dependencies. This is a small verifier for a specified fragment, not a verifier for arbitrary Python or compiled GPU code.
 
 Lean backends cover pointwise arithmetic, row reductions, RMSNorm, [RoPE and SwiGLU](docs/nonlinear.md), [LayerNorm](docs/layer.md), [tiled matrix multiplication](docs/matmul.md), [online softmax](docs/softmax.md) and [streaming attention and KV-shard merge](docs/flash.md). See the [operation matrix and GPU evidence](evidence/README.md) for the exact proof and execution scopes.
 
@@ -19,6 +19,29 @@ python3 -m unittest discover -s tests -v
 ```
 
 For use in another project, `uv venv .venv && uv pip install .` installs the library into a local environment. Lean is a separate executable. With an elan shim the library requests the pinned version; with a direct binary ensure the version yourself.
+
+## Custom CUDA C++
+
+Keep Triton as the default, or pass `backend="cuda"` to either API. CUDA source checking also needs a trusted `clang++` with CUDA AST support on `PATH` (tested on Apple Clang 21), not a GPU or nvcc. [CUDA grammar, launch assumptions, proof boundary and GPU evidence](docs/cuda.md).
+
+```python
+from kernelproof import check, generate
+
+ref = "def difference(x, y): return (x+y)*(x-y)"
+source = """__global__ void diff(const float* X, const float* Y, float* Out, int N) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= N) return;
+    float a = X[i];
+    float b = Y[i];
+    Out[i] = a*a - b*b;
+}"""
+print(check(ref, source, backend="cuda", block=128))
+bad = source.replace("a*a -", "a*a +")
+print(check(ref, bad, backend="cuda").witness)  # [1], [1]: expected 0, got 2
+answers = iter([bad, source])  # offline demo; substitute a chat provider below
+run = generate(ref, backend="cuda", provider=lambda messages: next(answers))
+print([a.result.status for a in run.trace])  # disproved, proved
+```
 
 ## Check
 

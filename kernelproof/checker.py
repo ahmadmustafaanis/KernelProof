@@ -11,7 +11,7 @@ import tempfile
 from typing import Literal
 
 from .frontend import Parser, require
-from . import rows, nonlinear, layer, matmul, softmax, flash
+from . import cuda, rows, nonlinear, layer, matmul, softmax, flash
 
 CONTRACT = ('Exact commutative-ring arithmetic, not IEEE floats. Equal contiguous 1-D '
             'tensors, 1 <= N <= 2147482624, disjoint buffers, inputs in positional '
@@ -88,9 +88,13 @@ class Special:
         return self.ref
 
 
-def parse_reference(src, width, block):
+def parse_reference(src, width, block, backend='triton'):
+    require(backend in ('triton', 'cuda'), 'backend must be triton or cuda')
     require(type(block) is int and block in BLOCKS, f'block must be one of {BLOCKS}')
     require(type(src) is str and src.isascii() and len(src) <= 12000, 'expected ASCII source up to 12000 characters')
+    if backend == 'cuda':
+        require(width is None, 'CUDA pointwise kernels have no row width')
+        return Parser(src, False)
     tree = ast.parse(src)
     for node in ast.walk(tree):
         if isinstance(node, ast.MatMult):
@@ -109,11 +113,11 @@ def parse_reference(src, width, block):
 
 
 def check(torch_code: str, kernel_code: str, *, block: int = 128,
-          width: int | None = None) -> Result:
+          width: int | None = None, backend: str = 'triton') -> Result:
     """Compare source strings. For row operations width=None means all N in 1..block."""
-    contract = CONTRACT
+    contract = cuda.CONTRACT if backend == 'cuda' else CONTRACT
     try:
-        r = parse_reference(torch_code, width, block)
+        r = parse_reference(torch_code, width, block, backend)
         if isinstance(r, Special):
             contract = r.backend.contract(r.ref, block)
             require(type(kernel_code) is str and kernel_code.isascii() and len(kernel_code) <= 12000,
@@ -133,9 +137,12 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
                             'M*N + BLOCK <= 2^31. Disjoint buffers, inputs then fresh output, '
                             'N, BLOCK; grid=(M,). Reductions return [M], RMSNorm [M,N].')
             ref = r.parse()
-            k = rows.RowParser(kernel_code, True, width == block) if is_row else Parser(kernel_code, True)
-            require(len(r.inputs) == len(k.inputs), 'wrong number of input pointers')
-            kernel = k.parse()
+            if backend == 'cuda':
+                kernel = cuda.Pointwise(kernel_code, len(r.inputs)).lower()
+            else:
+                k = rows.RowParser(kernel_code, True, width == block) if is_row else Parser(kernel_code, True)
+                require(len(r.inputs) == len(k.inputs), 'wrong number of input pointers')
+                kernel = k.parse()
             if is_row:
                 require(ref.rms == kernel.rms, 'wrong output shape; expected ' + ('[M,N]' if ref.rms else '[M]'))
                 witness = rows.witness(ref, kernel, r.inputs, block, width)
@@ -145,11 +152,13 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
                 return Result('disproved', 'Output differs under exact arithmetic', block,
                               witness, assumptions=contract)
             proof = rows.certificate(ref, kernel, block, width) if is_row else certificate(ref, kernel, block)
+            if backend == 'cuda':
+                proof = proof.replace('A lane performs', 'A CUDA thread performs')
         error = prove(proof)
     except (SyntaxError, RecursionError, ValueError, OverflowError) as exc:
         return Result('unsupported', str(exc)[:500], block, assumptions=contract)
     except (OSError, subprocess.SubprocessError) as exc:
-        error = f'Lean backend unavailable: {exc}'
+        error = f'Verification backend unavailable: {exc}'
     if error:
         return Result('inconclusive', error, block, assumptions=contract)
     return Result('proved', 'Lean verified safety, unique coverage and all stored values',

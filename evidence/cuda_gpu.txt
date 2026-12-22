@@ -1,0 +1,22 @@
+nvcc 12.4.131; SHA-256 of reviewed examples:
+c9b6e059d2893f36714157909af8c73c653cb262c29b4bd40ae20920606740ef  examples/cuda_fixed.cu
+1d8c0042f8e5d7341e89a09eb51e8e8fb54089999c86eb5aefd9ad1f4f0c0c31  examples/cuda_gpu.py
+NVIDIA RTX A6000 2.4.1+cu124 12.4
+fused 1 pass, max_abs_error= 5.960464477539063e-08
+row_sum 1 pass, max_abs_error= 0.0
+row_mean 1 pass, max_abs_error= 0.0
+row_squares 1 pass, max_abs_error= 0.0
+rms 1 pass, max_abs_error= 2.384185791015625e-07
+fused_wrong 1 rejected as expected, max_abs_error= 3.506594657897949
+fused 37 pass, max_abs_error= 2.384185791015625e-07
+row_sum 37 pass, max_abs_error= 1.9073486328125e-06
+row_mean 37 pass, max_abs_error= 5.960464477539063e-08
+row_squares 37 pass, max_abs_error= 3.814697265625e-06
+rms 37 pass, max_abs_error= 4.76837158203125e-07
+fused_wrong 37 rejected as expected, max_abs_error= 15.165693283081055
+fused 128 pass, max_abs_error= 9.5367431640625e-07
+row_sum 128 pass, max_abs_error= 9.5367431640625e-07
+row_mean 128 pass, max_abs_error= 7.450580596923828e-09
+row_squares 128 pass, max_abs_error= 7.62939453125e-06
+rms 128 pass, max_abs_error= 4.76837158203125e-07
+fused_wrong 128 rejected as expected, max_abs_error= 20.391929626464844
