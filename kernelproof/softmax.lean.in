@@ -1,0 +1,197 @@
+import Std
+set_option autoImplicit false
+set_option warningAsError true
+set_option linter.unusedSectionVars false
+open Lean.Grind
+
+-- Both loops visit exactly these tiles and use the same guard and address.
+def tiles (n : Nat) := (n + @LAST@) / @B@
+def column (t l : Nat) := t*@B@ + l
+def launched (m n p t l : Nat) := p < m ∧ t < tiles n ∧ l < @B@
+def addr (n p t l : Nat) := p*n + column t l
+
+theorem safety (m n p t l : Nat) (run : launched m n p t l)
+    (bound : m*n + @B@ ≤ 2147483648) :
+    t*@B@ < n ∧ addr n p t l < 2147483648 ∧
+      (column t l < n → addr n p t l < m*n) := by
+  have h := Nat.mul_le_mul_right n run.1
+  rw [Nat.succ_mul] at h
+  unfold launched tiles at run
+  unfold addr column
+  omega
+
+theorem unique (n p t l q u v : Nat) (hl : l < @B@) (hv : v < @B@)
+    (a : column t l < n) (b : column u v < n) (eq : addr n p t l = addr n q u v) :
+    q = p ∧ u = t ∧ v = l := by
+  unfold addr column at *
+  rcases Nat.lt_trichotomy p q with lt | same | gt
+  · have h := Nat.mul_le_mul_right n lt
+    rw [Nat.succ_mul] at h
+    omega
+  · subst q; omega
+  · have h := Nat.mul_le_mul_right n gt
+    rw [Nat.succ_mul] at h
+    omega
+
+variable {R : Type} [Field R]
+
+def total (f : Nat → R) : Nat → R
+  | 0 => 0
+  | k+1 => total f k + f k
+
+-- none is -infinity. The result is independent of how finite maxima are chosen.
+def bigger (mx : R → R → R) : Option R → Option R → Option R
+  | none, y => y
+  | some a, none => some a
+  | some a, some b => some (mx a b)
+
+def peak (mx : R → R → R) (x : Nat → Option R) : Nat → Option R
+  | 0 => none
+  | k+1 => bigger mx (peak mx x k) (x k)
+
+theorem peak_finite (mx : R → R → R) (x : Nat → Option R) (a : R) (first : x 0 = some a)
+    (b : Nat) (pos : 0 < b) (m : Option R) : ∃ r, bigger mx m (peak mx x b) = some r := by
+  suffices h : ∃ r, peak mx x b = some r by
+    obtain ⟨r, hr⟩ := h
+    rw [hr]; cases m <;> exact ⟨_, rfl⟩
+  induction b with
+  | zero => omega
+  | succ k ih =>
+    rw [peak]
+    by_cases h : k = 0
+    · subst k; rw [first]; exact ⟨_, rfl⟩
+    obtain ⟨r, hr⟩ := ih (by omega)
+    rw [hr]; cases x k <;> exact ⟨_, rfl⟩
+
+def weight (E : R → R) : Option R → R
+  | none => 0
+  | some a => E a
+
+def shifted (E : R → R) : Option R → Option R → R
+  | some a, some b => E (a - b)
+  | _, _ => 0  -- exp(-inf - finite); a nonfinite shift is unreachable
+
+def load (x : Nat → R) (n s l : Nat) : Option R :=
+  if s+l < n then some (x (s+l)) else none
+
+def online (E : R → R) (mx : R → R → R) (x : Nat → R) (n b : Nat) : Nat → Option R × R
+  | 0 => (none, 0)
+  | t+1 =>
+    let (m,z) := online E mx x n b t
+    let xs := load x n (t*b)
+    let r := bigger mx m (peak mx xs b)
+    (r, z * shifted E m r + total (fun l => shifted E (xs l) r) b)
+
+variable (E : R → R) (shift : ∀ a b, E (a-b) * E b = E a)
+include shift in
+theorem liftWeight (m : Option R) (r : R) : shifted E m (some r) * E r = weight E m := by
+  cases m with
+  | none => exact Semiring.zero_mul _
+  | some a => exact shift a r
+
+include shift in
+theorem append_tile (x : Nat → R) (n s k : Nat) (r : R) :
+    total (fun j => E (x j)) (min n s) +
+      total (fun l => shifted E (load x n s l) (some r)) k * E r =
+    total (fun j => E (x j)) (min n (s+k)) := by
+  induction k with
+  | zero => rw [total, Semiring.zero_mul, Semiring.add_zero, Nat.add_zero]
+  | succ k ih =>
+    rw [total.eq_2 (fun l => shifted E (load x n s l) (some r)), Semiring.right_distrib,
+        ← Semiring.add_assoc, ih, liftWeight E shift]
+    unfold load
+    by_cases h : s+k < n
+    · rw [ite_eq_left h, Nat.min_eq_right (by omega : s+k ≤ n),
+          Nat.min_eq_right (by omega : s+k.succ ≤ n), Nat.add_succ, total.eq_2 _ (s+k)]
+      rfl
+    · rw [ite_eq_right h, weight, Semiring.add_zero, Nat.min_eq_left (by omega : n ≤ s+k),
+          Nat.min_eq_left (by omega : n ≤ s+k.succ)]
+
+include shift in
+theorem invariant (mx : R → R → R) (x : Nat → R) (n b t : Nat) (pos : 0 < b)
+    (starts : ∀ u, u < t → u*b < n) :
+    let st := online E mx x n b t
+    st.2 * weight E st.1 = total (fun j => E (x j)) (min n (t*b)) ∧
+      (0 < t → ∃ r, st.1 = some r) := by
+  induction t with
+  | zero => simp [online, total, Semiring.zero_mul]
+  | succ t ih =>
+    have prev := (ih (fun u hu => starts u (by omega))).1
+    have hs := starts t (by omega)
+    obtain ⟨r, hr⟩ := peak_finite mx (load x n (t*b)) (x (t*b)) (by simp [load, hs]) b pos
+      (online E mx x n b t).1
+    rw [online]
+    dsimp only
+    rw [hr]
+    refine ⟨?_, fun _ => ⟨r, rfl⟩⟩
+    rw [weight, Semiring.right_distrib, Semiring.mul_assoc, liftWeight E shift, prev, Nat.succ_mul]
+    exact append_tile E shift x n (t*b) b r
+
+variable [LE R] [LT R] [Std.IsLinearOrder R] [Std.LawfulOrderLT R] [OrderedRing R]
+variable (positive : ∀ a, 0 < E a)
+include positive in
+theorem mass_positive (x : Nat → R) (n : Nat) (hn : 0 < n) :
+    0 < total (fun j => E (x j)) n := by
+  induction n with
+  | zero => omega
+  | succ n ih =>
+    rw [total]
+    have := positive (x n)
+    by_cases h : n = 0
+    · subst n; rw [total]; grind
+    have hp := ih (by omega)
+    grind
+
+theorem ratio (a b c : R) (hc : c ≠ 0) : a / b = a*c / (b*c) := by
+  rw [Field.div_eq_mul_inv, Field.div_eq_mul_inv, Field.inv_mul]
+  have h := Field.mul_inv_cancel hc
+  grind
+
+def spec (x : Nat → R) (n j : Nat) := E (x j) / total (fun i => E (x i)) n
+def stored (mx : R → R → R) (x : Nat → R) (n t l : Nat) :=
+  let st := online E mx x n @B@ (tiles n)
+  shifted E (load x n (t*@B@) l) st.1 / st.2
+
+include shift positive in
+theorem agreement (mx : R → R → R) (x : Nat → R) (n t l : Nat) (active : column t l < n) :
+    (online E mx x n @B@ (tiles n)).2 ≠ 0 ∧ stored E mx x n t l = spec E x n (column t l) := by
+  have hn : 0 < n := by omega
+  obtain ⟨inv, finite⟩ := invariant E shift mx x n @B@ (tiles n) (by decide)
+    (by unfold tiles; intro u hu; omega)
+  obtain ⟨r, hr⟩ := finite (by unfold tiles; omega)
+  have cover : n ≤ tiles n * @B@ := by unfold tiles; omega
+  rw [hr, weight, Nat.min_eq_left cover] at inv
+  constructor
+  · intro hz
+    rw [hz, Semiring.zero_mul] at inv
+    have h := mass_positive E positive x n hn
+    rw [← inv] at h
+    grind
+  · unfold stored spec column
+    dsimp only
+    unfold column at active
+    rw [hr, load, ite_eq_left active, ratio _ _ (E r) (by have := positive r; grind), inv,
+        liftWeight E shift, weight]
+
+include shift positive in
+theorem correct (mx : R → R → R) (X : Nat → R) (m n p j : Nat) (hp : p < m) (hj : j < n) :
+    let row := fun i => X (p*n+i)
+    ∃ t l, launched m n p t l ∧ column t l < n ∧ addr n p t l = p*n+j ∧
+      (online E mx row n @B@ (tiles n)).2 ≠ 0 ∧ stored E mx row n t l = spec E row n j ∧
+      ∀ q u v, launched m n q u v → column u v < n → addr n q u v = p*n+j →
+        q = p ∧ u = t ∧ v = l := by
+  intro row
+  let t := j / @B@
+  let l := j % @B@
+  have run : launched m n p t l := by unfold launched tiles t l; omega
+  have eq : column t l = j := by unfold column t l; omega
+  have ha : column t l < n := eq ▸ hj
+  have he : addr n p t l = p*n+j := by unfold addr; rw [eq]
+  obtain ⟨nz, val⟩ := agreement E shift positive mx row n t l ha
+  rw [eq] at val
+  refine ⟨t, l, run, ha, he, nz, val, ?_⟩
+  intro q u v h b e
+  exact unique n p t l q u v run.2.2 h.2.2 ha b (he.trans e.symm)
+
+#print axioms safety
+#print axioms correct

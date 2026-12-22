@@ -8,7 +8,7 @@ from kernelproof import check, generate
 
 class AdvancedCoverage(unittest.TestCase):
     def test_matrix(self):
-        supported = {"RoPE", "SwiGLU", "LayerNorm", "Tiled matmul"}
+        supported = {"RoPE", "SwiGLU", "LayerNorm", "Tiled matmul", "Online softmax"}
         self.assertEqual(len(CASES), 7)
         for name, (reference, kernel) in CASES.items():
             with self.subTest(name=name):
@@ -25,7 +25,8 @@ class AdvancedCoverage(unittest.TestCase):
                 self.assertEqual(result.proof is not None, name in supported)
 
     def test_advanced_repair(self):
-        for name, old, bad, block in [('LayerNorm', 'x - mean', 'x + mean', 64),
+        for name, old, bad, block in [('Online softmax', 'm - new_m', 'new_m - m', 32),
+                                      ('LayerNorm', 'x - mean', 'x + mean', 64),
                                       ('Tiled matmul', 'a, b, input_precision', 'b, a, input_precision', 32)]:
             with self.subTest(name=name):
                 ref, candidate = CASES[name]

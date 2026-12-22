@@ -1,8 +1,8 @@
 # KernelProof
 
-Check whether two **source strings** describe the same pointwise or row-wise mathematical function, or ask a model to propose and repair a Triton kernel until Lean verifies it. Local, CPU-only verification, no runtime Python dependencies. This is a small verifier for a specified fragment, not a verifier for arbitrary Python or compiled GPU code.
+Check whether two **source strings** describe the same mathematical tensor operation, or ask a model to propose and repair a Triton kernel until Lean verifies it. Local, CPU-only verification, no runtime Python dependencies. This is a small verifier for a specified fragment, not a verifier for arbitrary Python or compiled GPU code.
 
-Lean backends cover pointwise arithmetic, row reductions, RMSNorm, [RoPE and SwiGLU](docs/nonlinear.md), [LayerNorm](docs/layer.md) and [tiled matrix multiplication](docs/matmul.md). [Operation matrix and GPU evidence](evidence/README.md) distinguishes proved examples from numerical-only checks.
+Lean backends cover pointwise arithmetic, row reductions, RMSNorm, [RoPE and SwiGLU](docs/nonlinear.md), [LayerNorm](docs/layer.md), [tiled matrix multiplication](docs/matmul.md) and [online softmax](docs/softmax.md). [Operation matrix and GPU evidence](evidence/README.md) distinguishes proved examples from numerical-only checks.
 
 ## Run from this directory
 
