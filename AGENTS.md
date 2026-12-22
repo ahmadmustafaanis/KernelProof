@@ -55,7 +55,7 @@ on proof and never overwrites an existing file. Use a fresh path per attempt.
 2. Propose one ASCII function per file, without imports or a launcher. For pointwise
    `+`, `-`, `*`, keep inputs in reference order and write a fresh output. Mask each
    Triton load/store by its own `i < N`; guard CUDA reads and writes before access.
-   See [Triton](docs/triton.md), [CUDA](docs/cuda.md) and [other operations](README.md#supported-kernels).
+   For previously unseen row operations compose [primitive graph expressions](docs/composition.md); no formula registration is needed. See [Triton](docs/triton.md), [CUDA](docs/cuda.md) and [other operations](README.md#supported-kernels).
 3. Check with `--proof` and capture JSON even on nonzero exit. Allow at most **three
    candidates**. Repair only the candidate, never weaken the reference or assumptions.
 

@@ -135,6 +135,20 @@ VECTOR = '''theorem correct (xs : Nat → Nat → R) (m n p j : Nat) (hp : p < m
   exact ⟨q, k, h, hk, a, e, agreement xs n q k a shape @ARG@, one⟩'''
 
 
+CUDA_VECTOR = """theorem correct (xs : Nat → Nat → R) (m n p j : Nat) (hp : p < m) (hj : j < n)
+    (shape : 0 < n ∧ n ≤ @B@) @WIDTH@ :
+    ∃ q t k, q < m ∧ t < @B@ ∧ t = 0 ∧ k < n ∧ addr n q k = p*n+j ∧
+      stored xs n q k = spec xs n p j ∧
+      ∀ u a v, u < m → a < @B@ → a = 0 → v < n → addr n u v = p*n+j →
+        u = q ∧ a = t ∧ v = k := by
+  obtain ⟨q, k, h, _, a, e, one⟩ := (coverage m n p hp shape @ARG@).2 j hj
+  obtain ⟨rfl, rfl⟩ := unique n q p k j a hj e
+  refine ⟨q, 0, k, h, by decide, rfl, a, e, agreement xs n q k a shape @ARG@, ?_⟩
+  intro u t v hu _ ht hv he
+  obtain ⟨huq, hvk⟩ := one u v hu (by omega) hv he
+  exact ⟨huq, ht, hvk⟩"""
+
+
 def certificate(ref, impl, block=128, width=None):
     graph.compatible(ref, impl)
     base = geometry(impl, block, width)
@@ -150,8 +164,9 @@ def certificate(ref, impl, block=128, width=None):
   induction b with
   | zero => rfl
   | succ b ih => rw [rowSum, rowSum, h b (by omega), ih (by intros; apply h; omega)]'''
+    vector = VECTOR if rhs.tiled else CUDA_VECTOR
     parts = dict(CONGR=congr, GRAPH=definitions, NORMALIZE=normalize,
-                 CORRECT=VECTOR if ref.output.shape == graph.MATRIX else SCALAR,
+                 CORRECT=vector if ref.output.shape == graph.MATRIX else SCALAR,
                  B=str(block), WIDTH=f'(_width : n = {width})' if width else '', ARG='_width' if width else '')
     src = base + '\n' + rows.template('graph')
     for key, part in parts.items():

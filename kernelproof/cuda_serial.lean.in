@@ -1,6 +1,6 @@
--- All lanes initialize their own scratch slot, then a barrier publishes it.
--- Only thread zero reads the prefix, publishing its accumulator in slot zero
--- before a second block-wide barrier. No other lane accesses this phase.
+-- Thread zero scans a prefix, either of a mapped row loaded directly or of
+-- a published scratch tile. Only the scratch variant needs the surrounding
+-- barriers and publication in slot zero, checked by its specific lowering.
 def ownsFold (t : Nat) := t = 0
 
 def foldSafe (b span : Nat) :=

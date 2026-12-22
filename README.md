@@ -5,7 +5,7 @@ Verify **Triton and CUDA C++ kernels** against PyTorch reference code with **Lea
 - **`check`** takes two source strings and returns a verdict, with a replayable proof or a concrete counterexample when available.
 - **`generate`** asks a model for a kernel, sends it feedback from `check`, and returns code only after verification succeeds.
 
-[Quickstart](#quickstart) · [Coding agents](AGENTS.md) · [Verify a kernel](#verify-a-kernel) · [Verification levels](#verification-levels) · [Generate a kernel](#generate-a-kernel) · [Supported kernels](#supported-kernels) · [Two one-character bugs](#two-one-character-bugs) · [Proof scope](#proof-scope)
+[Quickstart](#quickstart) · [Coding agents](AGENTS.md) · [Verify a kernel](#verify-a-kernel) · [New operations](#verify-a-new-operation) · [Verification levels](#verification-levels) · [Generate a kernel](#generate-a-kernel) · [Supported kernels](#supported-kernels) · [Two one-character bugs](#two-one-character-bugs) · [Proof scope](#proof-scope)
 
 ## Quickstart
 
@@ -54,6 +54,12 @@ For [CUDA C++](docs/cuda.md), pass a `__global__` function as the second string 
 | `unsupported` | The source falls outside the accepted patterns. This does **not** establish a bug. |
 | `inconclusive` | No counterexample or accepted proof, for example because Lean timed out. |
 
+## Verify a new operation
+
+You can submit a **new formula without registering its name or writing a proof**. KernelProof lowers the reference and kernel into separate graphs of supported primitives: row-wise arithmetic, sums, means, broadcasting, absolute value and ReLU. The two graphs need not use the same number of reductions.
+
+For example, `python3 -m examples.composition` verifies a PyTorch sum of squared differences against Triton and CUDA implementations that accumulate three separate sums. Lean checks the algebraic recombination, masking and output ownership. See the [accepted language and limits](docs/composition.md) before applying the result to your launch.
+
 ## Verification levels
 
 `print(result.summary())` shows eight levels. Use `result.levels['L6'].metrics` for the numerical details or run `python3 -m examples.hierarchy`.
@@ -97,6 +103,7 @@ Each link describes the accepted source patterns, shapes, and launch assumptions
 
 | Operation | Triton | CUDA C++ |
 |---|---|---|
+| [Custom row expressions](docs/composition.md) | Masked tile with dependent sums | Single-owner counted scans |
 | Fused pointwise arithmetic | [Masked 1D tiles](docs/triton.md) | [Guarded threads](docs/cuda.md) |
 | Row sum, mean, sum of squares, RMSNorm | [One tile per row](docs/triton.md#row-reductions-and-rmsnorm) | [Shared tree or single-owner fold](docs/cuda.md#synchronized-block-reductions-and-rmsnorm) |
 | RoPE and SwiGLU | [Adjacent pairs and gated activations](docs/nonlinear.md) | — |

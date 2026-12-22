@@ -11,6 +11,8 @@ import tempfile
 from typing import Literal
 
 from .frontend import Parser, require
+from .composition import Composed, row_reference
+from . import graph, graph_proof
 from .report import Level, format_summary, static_levels
 from . import numerics, ir, cuda, cuda_rows, cuda_tree, rows, nonlinear, layer, matmul, softmax, flash
 
@@ -112,8 +114,7 @@ def _reference(src, width, block, backend):
     require(type(src) is str and src.isascii() and len(src) <= 12000, 'expected ASCII source up to 12000 characters')
     if backend == 'cuda':
         if rows.reduction_reference(src):
-            require(width is None or (type(width) is int and 1 <= width <= block), 'width must be in 1..block')
-            return rows.RowParser(src, False)
+            return row_reference(src, backend, block, width)
         require(width is None, 'CUDA pointwise kernels have no row width')
         return Parser(src, False)
     tree = ast.parse(src)
@@ -126,9 +127,7 @@ def _reference(src, width, block, backend):
             backend = ROUTES[node.func.attr]
             return Special(backend, backend.parse_reference(src))
     if rows.reduction_reference(src):
-        require(width is None or (type(width) is int and 1 <= width <= block),
-                'width must be in 1..block')
-        return rows.RowParser(src, False)
+        return row_reference(src, backend, block, width)
     require(width is None, 'width is only supported for row operations')
     return Parser(src, False)
 
@@ -141,6 +140,8 @@ def layout_certificate(ref, summary, kernel, block, width):
         geometry, marker, _ = source.partition('open Lean.Grind')
         if not marker:
             return None
+    elif isinstance(kernel, graph.Graph):
+        geometry = graph_proof.geometry(kernel, block, width)
     elif isinstance(kernel, ir.Row):
         geometry = rows.layout(kernel, block, width)
     else:
@@ -189,7 +190,15 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
             contract = (f'Exact arithmetic, not IEEE. Contiguous disjoint 1-D inputs then fresh output, '
                         f'1 <= N <= {ir.length_bound(block, items_per_lane)}. {backend}: '
                         f'{items_per_lane} outputs/lane, {block} lanes, 1-D grid ceil(N/{tile}).')
-        if isinstance(r, Special):
+        if isinstance(r, Composed):
+            contract = r.contract(block, width)
+            ref, kernel = r.reference, r.lower(kernel_code)
+            lowered = True
+            witness = graph.witness(ref, kernel, block, width)
+            if witness is not None:
+                return finish('disproved', 'Row graphs disagree under exact arithmetic', witness=witness)
+            proof = graph_proof.certificate(ref, kernel, block, width)
+        elif isinstance(r, Special):
             contract = r.backend.contract(r.ref, block)
             require(type(kernel_code) is str and kernel_code.isascii() and len(kernel_code) <= 12000,
                     'expected ASCII kernel up to 12000 characters')
@@ -244,7 +253,7 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
                 if backend == 'cuda':
                     proof = proof.replace('A lane performs', 'A CUDA thread performs')
         error = prove(proof)
-    except (SyntaxError, RecursionError, ValueError, OverflowError) as exc:
+    except (SyntaxError, RecursionError, ValueError, OverflowError, MemoryError) as exc:
         return finish('unsupported', str(exc)[:500])
     except (OSError, subprocess.SubprocessError) as exc:
         error = f'Verification backend unavailable: {exc}'

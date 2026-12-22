@@ -32,7 +32,7 @@ The [trust boundary](verification.md) has not disappeared. The parsers, affine n
 
 ## Row reduction schedules
 
-The same `Row` IR represents the logical reduction and its normalized output on both backends. `Schedule` distinguishes a PyTorch specification, a reversed Triton tile, a CUDA halving tree and a CUDA single-owner fold over either the logical width or the padded block. The formula grammar still admits only the documented row sums, means, squares and RMSNorm, not arbitrary map/reduce expressions.
+The same `Row` IR represents the logical reduction and its normalized output on both backends. `Schedule` distinguishes a PyTorch specification, a reversed Triton tile, a CUDA halving tree and a CUDA single-owner fold over either the logical width or the padded block. This specialized grammar covers the original reductions and RMSNorm. For open compositions of arithmetic, row folds and broadcasts see the [expression graph backend](composition.md).
 
 [CUDA lowering](../kernelproof/cuda_rows.py) records scratch effects. The executor starts with a pending `Fill`, which a block-wide `Barrier` makes visible. A `Halve` summarizes a loop with a checked barrier at each stage. A `Fold` instead records owner, initial accumulator, counter bounds, increment, scratch read and publication slot. Its result stays pending until another unconditional `Barrier`. `Consume(0)` must see a complete reduction. Missing synchronization, incorrect partners, nonzero starts, skipped slots or a wrong owner fail before proof emission.
 
