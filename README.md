@@ -5,7 +5,7 @@ Verify **Triton and CUDA C++ kernels** against PyTorch reference code with **Lea
 - **`check`** takes two source strings and returns a verdict, with a replayable proof or a concrete counterexample when available.
 - **`generate`** asks a model for a kernel, sends it feedback from `check`, and returns code only after verification succeeds.
 
-[Quickstart](#quickstart) · [Verify a kernel](#verify-a-kernel) · [Generate a kernel](#generate-a-kernel) · [Supported kernels](#supported-kernels) · [Two one-character bugs](#two-one-character-bugs) · [Proof scope](#proof-scope)
+[Quickstart](#quickstart) · [Coding agents](AGENTS.md) · [Verify a kernel](#verify-a-kernel) · [Generate a kernel](#generate-a-kernel) · [Supported kernels](#supported-kernels) · [Two one-character bugs](#two-one-character-bugs) · [Proof scope](#proof-scope)
 
 ## Quickstart
 
@@ -19,6 +19,8 @@ python3 -m examples.demo
 ```
 
 The demo checks three variants and prints `disproved`, `unsupported`, then `proved`. Run the examples from the repository root, or [install the library in another project](docs/usage.md#set-up).
+
+**Using a coding agent?** [AGENTS.md](AGENTS.md) includes a runnable offline repair and proof-replay workflow. For your own files, `python3 -m kernelproof check reference.py kernel.py --proof result.lean` prints one JSON verdict. [CLI options and exit codes](docs/usage.md#file-cli-for-agents).
 
 ## Verify a kernel
 

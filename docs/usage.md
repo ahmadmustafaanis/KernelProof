@@ -16,6 +16,21 @@ For use outside the checkout, `uv venv .venv && uv pip install .` installs the l
 
 For **CUDA C++** checking, also put a trusted `clang++` with CUDA JSON AST support on `PATH` (tested with Apple Clang 21). The default backend is `triton`.
 
+## File CLI for agents
+
+From a trusted checkout use `python3 -m kernelproof`; after installation the `kernelproof` console command also works outside the checkout. Pass files containing only the **source being compared**, not scripts that set up the application or launch the kernel. The CLI never imports either input and never calls a model.
+
+```sh
+python3 -m kernelproof check reference.py kernel.py --proof result.lean
+python3 -m kernelproof check reference.py kernel.cu --backend cuda --block 128
+```
+
+`--backend` defaults to `triton`. `--width` specializes a supported row reduction or RMSNorm. `--items-per-lane` (default 1) sets the number of output slots in an [unrolled pointwise launch](ir.md). Always match these options to the actual workload; do not change the launch or shrink the domain just to pass verification.
+
+One JSON object on stdout contains `status`, `verified`, `message`, `backend`, `block`, `width`, `items_per_lane`, `assumptions`, `witness` and `proof_path` for a check. Exit codes: **0** proved, **1** disproved, **2** unsupported, **3** inconclusive. File and command-line errors return **4** and a smaller `error` object with `verified: false`, `message` and `proof_path: null`. An unsuccessful check never exports a proof. `--proof` needs a fresh filename in an existing directory on a filesystem supporting hard links. It does not replace an existing file.
+
+For a complete example including fixture creation, exit-code handling, bounded repair and replay, see [AGENTS.md](../AGENTS.md). Agents operating in other repositories can use the installed command and follow that same protocol without copying KernelProof into their project.
+
 ## Check a Triton kernel
 
 ```python
