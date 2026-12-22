@@ -1,0 +1,7 @@
+-- For scalar reductions only lane zero writes the block's output.
+theorem correct (x : Nat → R) (m n p : Nat) (hp : p < m)
+    (shape : 0 < n ∧ n ≤ @B@) @WIDTH@ :
+    ∃ q t, q < m ∧ t < @B@ ∧ t = 0 ∧ q = p ∧ stored x n q = spec x n p ∧
+      ∀ u v, u < m → v < @B@ → v = 0 → u = p → u = q ∧ v = t := by
+  obtain ⟨q, hq, eq, val, one⟩ := rowCorrect x m n p hp shape @ARG@
+  exact ⟨q, 0, hq, by decide, rfl, eq, val, fun u _ hu _ hv e => ⟨one u hu e, hv⟩⟩

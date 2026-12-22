@@ -1,39 +1,10 @@
 """Closed row-wise grammar and certificate builder for the single-tile backend."""
 import ast as a
-from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
+from .ir import Reduction, Row, Schedule
 from .frontend import function, require, Unsupported, RESERVED, call, zero
-
-
-@dataclass(frozen=True)
-class Reduction:
-    square: bool
-    divisor: str | int | None
-    keepdim: bool = False
-
-
-@dataclass(frozen=True)
-class Row:
-    reduction: Reduction
-    epsilon: Fraction | None = None
-    weighted: bool = False
-    divide: bool = False
-    masked: bool = True
-
-    @property
-    def rms(self):
-        return self.epsilon is not None
-
-    def result_squared(self, n, block):
-        # Exact positive-input witness: all x=2 and w=3. No approximate sqrt.
-        r = self.reduction
-        divisor = {'N': n, 'BLOCK': block, None: 1}.get(r.divisor, r.divisor)
-        v = Fraction(n * (4 if r.square else 2), divisor)
-        if self.rms:
-            return Fraction(36 if self.weighted else 4) / (v + self.epsilon)
-        return v*v
 
 
 def reduction_reference(src):
@@ -61,6 +32,7 @@ class RowParser:
         if kernel:
             self.env.update({names[-3]: 'Out', 'N': 'N', 'BLOCK': 'BLOCK'})
         self.masked = None
+        self.schedule = Schedule.TILE if kernel else Schedule.LOGICAL
 
     def parse(self):
         for stmt in self.body[:-1]:
@@ -86,7 +58,7 @@ class RowParser:
             value = self.expr(last.value)
         if isinstance(value, Reduction):
             require(len(self.inputs) == 1 and not value.keepdim, 'return [M] with no keepdim for scalar reductions')
-            return Row(value, masked=self.masked is not False)
+            return Row(value, masked=self.masked is not False, schedule=self.schedule)
         # Multiplication order is immaterial under the stated exact field semantics.
         factors = list(value[1]) if isinstance(value, tuple) and value[0] == 'product' else []
         require(factors.count('x') == 1 and factors.count('w') <= 1, 'expected x * rsqrt(mean(x*x)+eps) [* w]')
@@ -100,7 +72,7 @@ class RowParser:
         require(self.kernel or (red.keepdim and red.square and red.divisor == 'N'
                                 and weighted == (len(self.inputs) == 2)),
                 'RMSNorm needs mean(x*x, dim=-1, keepdim=True) and optional weight')
-        return Row(red, eps, weighted, kind == 'div', self.masked is not False)
+        return Row(red, eps, weighted, kind == 'div', self.masked is not False, self.schedule)
 
     def mask(self, node, load):
         kw = keywords(node)
@@ -237,10 +209,27 @@ def formula(row, ref, block):
     return output + (' * w j' if row.weighted else '')
 
 
-def certificate(ref, kernel, block, width):
-    def template(name):
-        return Path(__file__).with_name(name + '.lean.in').read_text(encoding='utf8')
+def template(name):
+    return Path(__file__).with_name(name + '.lean.in').read_text(encoding='utf8')
 
+
+def row_template(correct, schedule=Schedule.TILE, block=None, scalar=False):
+    if schedule is Schedule.TILE:
+        parts = dict(FOLD=template('triton_fold'), SHARED='', CHECK='', WRITER='',
+                     ROW_NAME='correct', SPAN='@B@', LE='shape.2')
+    else:
+        from .cuda_tree import parts as cuda_parts
+        parts = cuda_parts(schedule, block, scalar)
+    source = template('rows').replace('@CORRECT@', correct)
+    for key, value in parts.items():
+        source = source.replace('@' + key + '@', value)
+    return source
+
+
+def certificate(ref, kernel, block, width):
+    require(type(block) is int and block in (32, 64, 128, 256, 512, 1024), 'invalid block size')
+    require(width is None or (type(width) is int and 1 <= width <= block), 'width must be in 1..block')
+    require(kernel.masked or width == block, 'unmasked loads require width == block')
     # Never collapse differing summands to a shared definition on a probe match.
     require(ref.reduction.square == kernel.reduction.square, 'different reduction summands')
     require(ref.rms == kernel.rms and ref.weighted == kernel.weighted and ref.epsilon == kernel.epsilon,
@@ -251,7 +240,7 @@ def certificate(ref, kernel, block, width):
         require(width is not None and ref.reduction.divisor == 'N' and
                 (width == divisor or (divisor == 'BLOCK' and width == block)),
                 'denominator must match the logical width')
-    source = template('rows').replace('@CORRECT@', template('rms' if ref.rms else 'reduce'))
+    source = row_template(template('rms' if ref.rms else 'reduce'), kernel.schedule, block, not ref.rms)
     active = 'n' if kernel.masked else str(block)
     params = dict(WEIGHT='w' if ref.weighted else '', B=str(block), WIDTH=f'(_width : n = {width})' if width else '',
                   ARG='_width' if width else '', ACTIVE=f'j < {active}', STORE=f'k < {active}',

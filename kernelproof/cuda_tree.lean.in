@@ -65,32 +65,3 @@ theorem treeSum (a : Nat → R) (d : Nat) : tileSum a (2^d) = rowSum a (2^d) := 
     rw [size, tileSum, show (s+s)/2 = s by omega, runTree, ite_eq_right (by omega)]
     change tileSum (stage a s) s = _
     rw [ih, stageSum _ s s (Nat.le_refl _), splitSum a s s]
-
-theorem padding (f : Nat → R) (n b : Nat) (h : n ≤ b)
-    (size : b = 2^@DEPTH@ := by decide) :
-    tileSum (fun j => if j < n then f j else 0) b = rowSum f n := by
-  have same : ∀ k, k ≤ n → rowSum (fun j => if j < n then f j else 0) k = rowSum f k := by
-    intro k
-    induction k with
-    | zero => intro; rfl
-    | succ k ih =>
-      intro hk
-      rw [rowSum, rowSum, ih (by omega), ite_eq_left (by omega)]
-  have padded : ∀ b, n ≤ b → rowSum (fun j => if j < n then f j else 0) b = rowSum f n := by
-    intro b hb
-    induction hb with
-    | refl => exact same n (by omega)
-    | @step b hb ih =>
-      rw [rowSum, ih, ite_eq_right (Nat.not_lt_of_ge hb)]
-      grind
-  rw [size] at h ⊢
-  exact (treeSum _ @DEPTH@).trans (padded _ h)
-
-@SCALAR@
--- For scalar reductions only lane zero writes the block's output.
-theorem correct (x : Nat → R) (m n p : Nat) (hp : p < m)
-    (shape : 0 < n ∧ n ≤ @B@) @WIDTH@ :
-    ∃ q t, q < m ∧ t < @B@ ∧ t = 0 ∧ q = p ∧ stored x n q = spec x n p ∧
-      ∀ u v, u < m → v < @B@ → v = 0 → u = p → u = q ∧ v = t := by
-  obtain ⟨q, hq, eq, val, one⟩ := rowCorrect x m n p hp shape @ARG@
-  exact ⟨q, 0, hq, by decide, rfl, eq, val, fun u _ hu _ hv e => ⟨one u hu e, hv⟩⟩

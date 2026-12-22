@@ -1,7 +1,7 @@
 def spec (x : Nat → R) (n p : Nat) : R := @REF@
 def stored (x : Nat → R) (n p : Nat) : R := @KERNEL@
 
-theorem correct (x : Nat → R) (m n p : Nat) (hp : p < m)
+theorem @ROW_NAME@ (x : Nat → R) (m n p : Nat) (hp : p < m)
     (shape : 0 < n ∧ n ≤ @B@) @WIDTH@ :
     ∃ q, q < m ∧ q = p ∧ stored x n q = spec x n p ∧
       ∀ u, u < m → u = p → u = q := by

@@ -181,6 +181,7 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
                 return Result('disproved', 'Output differs under exact arithmetic', block,
                               witness, assumptions=contract, items_per_lane=items_per_lane)
             if is_row:
+                require(kernel.schedule != ir.Schedule.LOGICAL, 'missing reduction schedule')
                 builder = cuda_tree if backend == 'cuda' else rows
                 proof = builder.certificate(ref, kernel, block, width)
             elif items_per_lane > 1:

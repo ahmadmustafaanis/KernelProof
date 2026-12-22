@@ -29,3 +29,17 @@ Use explicit independent stores, not source loops. In Triton, use `mask=i < N` o
 5. [Lean](../kernelproof/unrolled.lean.in) receives the computed addresses and store expressions as individual clauses. It proves equality to the layout formula, constructs the inverse program/lane/slot for each valid output, proves bounds and uniqueness, and verifies each expression over a commutative ring. Exact probes look for disagreements in each slot; only successful proof checking gives `proved`.
 
 The [trust boundary](verification.md) has not disappeared. The parsers, affine normalization, effect checks and mapping to the Lean model remain trusted. No GPU compilation, execution, performance or floating-point claim is implied. See [IR tests](../tests/test_ir.py) and [layout and proof mutation tests](../tests/test_unrolled.py).
+
+## Row reduction schedules
+
+The same `Row` IR represents the logical reduction and its normalized output on both backends. `Schedule` distinguishes a PyTorch specification, a reversed Triton tile, a CUDA halving tree and a CUDA single-owner fold over either the logical width or the padded block. The formula grammar still admits only the documented row sums, means, squares and RMSNorm, not arbitrary map/reduce expressions.
+
+[CUDA lowering](../kernelproof/cuda_rows.py) records scratch effects. The executor starts with a pending `Fill`, which a block-wide `Barrier` makes visible. A `Halve` summarizes a loop with a checked barrier at each stage. A `Fold` instead records owner, initial accumulator, counter bounds, increment, scratch read and publication slot. Its result stays pending until another unconditional `Barrier`. `Consume(0)` must see a complete reduction. Missing synchronization, incorrect partners, nonzero starts, skipped slots or a wrong owner fail before proof emission.
+
+The inferred schedule selects a proof of the fold before the shared row theorem connects it to the output. [Serial induction](../kernelproof/cuda_serial.lean.in) relates the accumulator after each prefix to the logical sum. The proof checks the read span is in bounds and the publishing thread is unique. [Tree induction](../kernelproof/cuda_tree.lean.in) instead proves disjoint per-stage accesses and the halving identity. The abstract barriers, block-local allocation and recognized operations remain trusted.
+
+```sh
+python3 -m examples.certificates cuda_proofs --backend cuda  # new directory
+lean cuda_proofs/rms.lean
+lean cuda_proofs/rms_serial.lean
+```

@@ -34,6 +34,21 @@ For mean divide by `n`, not padded block size. For squares initialize `buf[t] = 
 
 `kernelproof/cuda_rows.py` tracks declaration identities and values, including the loading phase, per-lane initialization, a uniform loop with one lower-half update and an unconditional barrier every iteration, and the final output phase. `kernelproof/cuda_tree.lean.in` models **each halving stage**, not a sum oracle. `stageBounds` proves by recursion that the shared indices are in bounds and that distinct active threads' reads and writes are disjoint in each stage. `stageSum` and `treeSum` prove by induction that reduction of the power-of-two block equals the sum of its initialized entries. Padding and the row proof then connect that result to the requested scalar or normalization. `correct` identifies the unique writer (thread zero per block for scalar results). The model assumes private per-block scratch, that all participating threads execute each step, and that each checked barrier publishes a complete snapshot before the next step. This rules out conflicts in the modeled tree; it is not a CUDA memory-model proof for arbitrary concurrent programs.
 
+### Alternative: single-owner fold
+
+With the same row contract, replace the halving loop **after** the initial barrier with:
+
+```cuda
+if (t == 0) {
+    float total = 0.0f;
+    for (int j = 0; j < n; ++j) total += buf[j];
+    buf[0] = total;
+}
+__syncthreads();
+```
+
+The upper bound may be `n`, `blockDim.x` or the exact block size. All other threads must reach the second barrier before anyone consumes the shared result. The [scratch IR](ir.md#row-reduction-schedules) checks ownership and phase ordering; the serial proof uses the actual loop span, not the tree proof. This is an alternative implementation for verification, not a performance recommendation. See [the complete RMSNorm example](../examples/serial.py) or run `python3 -m examples.serial`. The GPU smoke tests below exercised the original tree, **not** this new schedule.
+
 ## Trust and execution boundary
 
 `kernelproof/cuda.py` screens input before invoking Clang: no line splices, trigraphs, preprocessor directives or digraph directives, imports, header names, arbitrary strings, compiler builtins or unrecognized reserved identifiers. Comments are removed before the sanitized text is sent over stdin. Clang runs in CUDA syntax-only mode via `-cc1`, with a fixed minimal declaration prelude, no standard or builtin includes, a fresh working directory, a minimal environment and a timeout. It does **not** invoke a linker, emit executable code, run the user function, invoke nvcc or use the GPU. Invalid syntax and unsupported AST shapes are rejected. A missing tool gives `inconclusive`, never a proof.

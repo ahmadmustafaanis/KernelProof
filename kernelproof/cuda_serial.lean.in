@@ -1,0 +1,31 @@
+-- All lanes initialize their own scratch slot, then a barrier publishes it.
+-- Only thread zero reads the prefix, publishing its accumulator in slot zero
+-- before a second block-wide barrier. No other lane accesses this phase.
+def ownsFold (t : Nat) := t = 0
+
+def foldSafe (b span : Nat) :=
+  (∀ j, j < span → j < b) ∧
+  (∃ t, t < b ∧ ownsFold t ∧ ∀ u, u < b → ownsFold u → u = t) ∧
+  0 < b
+
+theorem serialSafety (n : Nat) (_shape : 0 < n ∧ n ≤ @B@) : foldSafe @B@ @SPAN@ := by
+  unfold foldSafe ownsFold
+  exact ⟨by intros; omega, ⟨0, by decide, rfl, by intros; omega⟩, by decide⟩
+
+def serial (f : Nat → R) (i : Nat) (acc : R) : Nat → R
+  | 0 => acc
+  | remaining+1 => serial f (i+1) (acc + f i) remaining
+
+def tileSum (a : Nat → R) (b : Nat) : R := serial a 0 0 b
+
+theorem serialPrefix (a : Nat → R) (start k : Nat) :
+    serial a start (rowSum a start) k = rowSum a (start+k) := by
+  induction k generalizing start with
+  | zero => rfl
+  | succ k ih =>
+    rw [serial, ← rowSum, ih, show start+1+k = start+k.succ by omega]
+
+theorem serialSum (a : Nat → R) (b : Nat) : tileSum a b = rowSum a b := by
+  have h := serialPrefix a 0 b
+  rw [Nat.zero_add] at h
+  exact h

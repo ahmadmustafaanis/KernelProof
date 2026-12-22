@@ -1,38 +1,38 @@
-"""Lean certificates for a single shared-memory halving tree per row."""
+"""CUDA scratch schedule adapters for the shared row certificate builder."""
+from dataclasses import replace
 from pathlib import Path
 
 from . import rows
-from .frontend import require
+from .ir import Schedule, require
+
+
+def parts(order, block, scalar):
+    def read(name):
+        return Path(__file__).with_name(name + '.lean.in').read_text(encoding='utf8')
+
+    logical = order == Schedule.SERIAL_N
+    tree = order == Schedule.TREE
+    require(tree or order in (Schedule.SERIAL_N, Schedule.SERIAL_BLOCK), 'unknown scratch schedule')
+    fold = read('cuda_tree' if tree else 'cuda_serial') + '\n' + read('cuda_padding')
+    if tree:
+        fold = fold.replace('@SIZE@', '(size : b = 2^@DEPTH@ := by decide)')
+        fold = fold.replace('@FOLD_EQ@', 'rw [size] at h ⊢\n  exact (treeSum _ @DEPTH@).trans (padded _ h)')
+        shared = '(0 < @B@ ∧ stagesSafe @B@ (@B@/2))'
+        safety = 'treeSafety'
+    else:
+        fold = fold.replace('@SIZE@', '').replace('@FOLD_EQ@', 'exact (serialSum _ b).trans (padded _ h)')
+        shared = 'foldSafe @B@ @SPAN@'
+        safety = 'serialSafety n _shape'
+    return dict(FOLD=fold, SHARED=f'    {shared} ∧\n', CHECK=f'  refine ⟨{safety}, ?_⟩\n',
+                WRITER=read('cuda_scalar') if scalar else '', ROW_NAME='rowCorrect',
+                SPAN='n' if logical else '@B@', LE='(by have := shape.1; omega)' if logical else 'shape.2',
+                DEPTH=str(block.bit_length()-1))
 
 
 def certificate(ref: rows.Row, kernel: rows.Row, block: int, width: int | None) -> str:
-    require(type(block) is int and block in (32, 64, 128, 256, 512, 1024), 'invalid CUDA block size')
-    require(width is None or (type(width) is int and 1 <= width <= block), 'width must be in 1..block')
-    require(kernel.masked or width == block, 'unmasked loads require width == block')
-    # Run all the row equivalence gates before specializing the proof. Keep
-    # the same global memory, load, normalization and store definitions.
-    source = rows.certificate(ref, kernel, block, width)
-    tree = Path(__file__).with_name('cuda_tree.lean.in').read_text(encoding='utf8')
-    tree = tree.replace('@B@', str(block)).replace('@DEPTH@', str(block.bit_length() - 1))
-    tree, scalar = tree.split('@SCALAR@')
-    if not ref.rms:
-        # The row theorem gives block uniqueness. Strengthen it to identify
-        # the unique (block, thread) pair under the lane-zero store guard.
-        scalar = scalar.replace('@WIDTH@', f'(_width : n = {width})' if width else '')
-        scalar = scalar.replace('@ARG@', '_width' if width else '')
-        require(source.count('theorem correct ') == source.count('#print axioms safety') == 1,
-                'unexpected row correctness template')
-        source = source.replace('theorem correct ', 'theorem rowCorrect ')
-        source = source.replace('#print axioms safety', scalar + '#print axioms safety')
-    head, _, tail = source.partition('def tileSum ')
-    _, addr, tail = tail.partition('def addr ')
-    require(addr and head.count('def rowSum ') == 1, 'unexpected row proof template')
-    head = head.replace(' versus a full tile, accumulated in reverse order', '')
-    source = head + tree + '\n' + addr + tail
-    # Include the shared invariant in the same audited theorem as global safety.
-    head, marker, tail = source.partition('theorem safety ')
-    statement, proof, tail = tail.partition(':= by\n')
-    params, colon, goal = statement.rpartition(' :\n')
-    require(marker and proof and colon and 'addr n p j' in goal, 'unexpected row safety lemma')
-    shared = f'    (0 < {block} ∧ stagesSafe {block} ({block}/2)) ∧\n'
-    return head + marker + params + colon + shared + goal + proof + '  refine ⟨treeSafety, ?_⟩\n' + tail
+    # Low-level callers may specify just the operation to instantiate a tree.
+    if kernel.schedule == Schedule.LOGICAL:
+        kernel = replace(kernel, schedule=Schedule.TREE)
+    require(kernel.schedule in (Schedule.TREE, Schedule.SERIAL_N, Schedule.SERIAL_BLOCK),
+            'expected a CUDA scratch schedule')
+    return rows.certificate(ref, kernel, block, width)

@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from fractions import Fraction
 
+from . import ir
 from .cuda import Kernel, INDEX, children, declaration, dtype, operator, statements, strip
 from .frontend import Unsupported, require
 from .rows import Reduction, Row
@@ -124,16 +125,22 @@ class RowKernel(Kernel):
     def barrier(self, stmt):
         require(stmt.get('kind') == 'CallExpr' and self.role(children(stmt, 1)[0]) == '__syncthreads',
                 'all threads must reach __syncthreads() here')
+        return ir.Barrier()
+
+    def scratch_slot(self, node):
+        ptr, index = self.slot(node)
+        require(ptr == 'scratch', 'expected access to shared scratch')
+        return index
 
     def loop(self, stmt):
         require(stmt.get('kind') == 'ForStmt', 'expected a uniform halving loop')
         init, placeholder, cond, inc, body = children(stmt, 5)
         stride = declaration(init)
         rhs, = children(stride, 1)
-        require(not placeholder and dtype(stride) in INDEX and self.expr(rhs) in ('half', self.block//2),
-                'initialize the stride to half the block size')
+        require(not placeholder and dtype(stride) in INDEX, 'expected an integral stride')
+        start = self.expr(rhs)
         self.bind(stride, 's')
-        require(self.expr(cond) == 'more', 'iterate while stride > 0')
+        condition = self.expr(cond)
         op = inc.get('opcode')
         require(op in ('>>=', '/='), 'halve stride with >>= 1 or /= 2')
         target, amount = operator(inc, op, 'CompoundAssignOperator')
@@ -142,21 +149,64 @@ class RowKernel(Kernel):
         require(body.get('kind') == 'CompoundStmt', 'loop must contain a conditional update and a barrier')
         guard, sync = children(body, 2)
         require(guard.get('kind') == 'IfStmt', 'only the lower half may write')
-        condition, branch = children(guard, 2)
-        require(self.expr(condition) == 'active', 'update if and only if threadIdx.x < stride')
+        owner, branch = children(guard, 2)
+        owner = self.expr(owner)
         updates = statements(branch)
         require(len(updates) == 1, 'one update per active thread')
         update = updates[0]
         if update.get('opcode') == '+=':
             lhs, partner = operator(update, '+=', 'CompoundAssignOperator')
+            own = lhs
         else:
             lhs, add = operator(update, '=')
             own, partner = operator(strip(add), '+')
-            require(self.slot(own) == ('scratch', 't'), 'add to the previous scratch value')
-        require(self.slot(lhs) == ('scratch', 't') and self.slot(partner) == ('scratch', 'partner'),
-                'expected scratch[t] += scratch[t + stride]')
-        self.barrier(sync)
+        stage = ir.Halve(start, condition, 2, owner, self.scratch_slot(lhs),
+                         (self.scratch_slot(own), self.scratch_slot(partner)), self.barrier(sync))
         del self.env[stride['id']]
+        return stage
+
+    def serial(self, stmt):
+        guard, body = children(stmt, 2)
+        owner = self.expr(guard)
+        require(body.get('kind') == 'CompoundStmt', 'expected a single-owner reduction body')
+        decl, loop, publish = children(body, 3)
+        acc = declaration(decl)
+        require(dtype(acc) == 'float', 'use a float accumulator')
+        initial = self.expr(children(acc, 1)[0])
+        self.bind(acc, 'acc')
+        require(loop.get('kind') == 'ForStmt', 'expected a serial scratch fold')
+        init, placeholder, cond, inc, step = children(loop, 5)
+        counter = declaration(init)
+        require(not placeholder and dtype(counter) in INDEX, 'use an integral induction variable')
+        start = self.expr(children(counter, 1)[0])
+        self.bind(counter, 'j')
+        lhs, rhs = operator(strip(cond), '<')
+        require(self.role(lhs) == 'j', 'expected j < n or j < blockDim.x')
+        upper = self.expr(rhs)
+        if inc.get('kind') == 'UnaryOperator' and inc.get('opcode') == '++':
+            target, = children(inc, 1)
+            delta = 1
+        else:
+            target, amount = operator(inc, '+=', 'CompoundAssignOperator')
+            delta = self.expr(amount)
+        require(self.role(target) == 'j', 'increment the induction variable')
+        updates = statements(step)
+        require(len(updates) == 1, 'expected one accumulation per iteration')
+        update = updates[0]
+        if update.get('opcode') == '+=':
+            dest, item = operator(update, '+=', 'CompoundAssignOperator')
+        else:
+            dest, value = operator(update, '=')
+            previous, item = operator(strip(value), '+')
+            require(self.role(previous) == 'acc', 'accumulate the previous sum')
+        require(self.role(dest) == 'acc', 'write only the local accumulator')
+        read = self.scratch_slot(item)
+        del self.env[counter['id']]
+        dst, value = operator(publish, '=')
+        require(self.role(value) == 'acc', 'publish the final accumulator')
+        slot = self.scratch_slot(dst)
+        del self.env[acc['id']]
+        return ir.Fold(owner, start, upper, delta, initial, read, slot)
 
     def lower(self):
         pos = next((i for i, stmt in enumerate(self.body) if stmt['kind'] != 'DeclStmt'), None)
@@ -165,13 +215,20 @@ class RowKernel(Kernel):
             self.local(stmt)
         init, sync, loop = self.body[pos:pos+3]
         lhs, rhs = operator(init, '=')
-        require(self.slot(lhs) == ('scratch', 't'), 'initialize scratch[threadIdx.x]')
-        data = self.expr(rhs)
+        slot, data = self.scratch_slot(lhs), self.expr(rhs)
         require(data in ('x', 'square'), 'reduce the masked input or its square')
-        self.barrier(sync)
-        self.loop(loop)
-        self.reduction = Reduction(data == 'square', None)
-        for stmt in self.body[pos+3:-1]:
+        x = ir.Value('input', 0)
+        element = x if data == 'x' else ir.binary('*', x, x, None)
+        effects = [ir.Fill(slot, element), self.barrier(sync)]
+        after = pos + 3
+        if loop.get('kind') == 'IfStmt':
+            effects.extend((self.serial(loop), self.barrier(self.body[after])))
+            after += 1
+        else:
+            effects.append(self.loop(loop))
+        effects.append(ir.Consume(0))
+        self.reduction, schedule = ir.execute_scratch(effects, self.block)
+        for stmt in self.body[after:-1]:
             self.local(stmt)
         end = self.body[-1]
         require(end.get('kind') == 'IfStmt', 'guard the final store with t == 0 or t < n')
@@ -188,14 +245,14 @@ class RowKernel(Kernel):
         if mask == 'first':
             require(self.slot(dest) == ('out', 'p') and isinstance(role, Reduction),
                     'one scalar per block: out[blockIdx.x] = scratch[0] with optional / n')
-            return Row(role, masked=not self.unmasked)
+            return Row(role, masked=not self.unmasked, schedule=schedule)
         require(self.slot(dest) == ('out', 'i') and isinstance(role, Factors),
                 'RMSNorm output must be stored to out[row*n+t]')
         parts = role.parts
         factors = [part for part in parts if isinstance(part, Shift)]
         require(len(factors) == 1 and parts.count('x') == 1 and parts.count('w') <= 1,
                 'expected x * rsqrtf(mean_square + eps) and optional w[t]')
-        return Row(factors[0].reduction, factors[0].eps, 'w' in parts, masked=not self.unmasked)
+        return Row(factors[0].reduction, factors[0].eps, 'w' in parts, masked=not self.unmasked, schedule=schedule)
 
 
 def prompt(ref, block):
@@ -212,6 +269,9 @@ for (int s = blockDim.x/2; s > 0; s >>= 1) {{
     if (t < s) buf[t] += buf[t+s];
     __syncthreads();
 }}
+Instead of the halving loop you may use a single-owner fold and another barrier:
+if (t == 0) {{ float total = 0.0f; for (int j=0; j<n; ++j) total += buf[j]; buf[0] = total; }}
+__syncthreads();
 End with if (t == 0) out[blockIdx.x] = buf[0]; for sum or use buf[0] / n for mean.
 For RMSNorm instead use if (t < n) out[i] = a * rsqrtf(buf[0] / n + 1e-5f) * w[t];
 Match epsilon from the reference (f suffix); omit the w[t] factor for unweighted RMSNorm.'''

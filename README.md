@@ -70,12 +70,14 @@ For live generation, [configure a model provider](docs/usage.md#use-a-model). Th
 
 ## Supported kernels
 
+For 2–4 independently guarded outputs per lane, set `items_per_lane` on `check` or `generate` and [adjust the launch grid](docs/ir.md). Try `python3 -m examples.unrolled`.
+
 Each link describes the accepted source patterns, shapes, and launch assumptions. A dash means the backend doesn't support that operation yet.
 
 | Operation | Triton | CUDA C++ |
 |---|---|---|
 | Fused pointwise arithmetic | [Masked 1D tiles](docs/triton.md) | [Guarded threads](docs/cuda.md) |
-| Row sum, mean, sum of squares, RMSNorm | [One tile per row](docs/triton.md#row-reductions-and-rmsnorm) | [Shared-memory reduction tree](docs/cuda.md#synchronized-block-reductions-and-rmsnorm) |
+| Row sum, mean, sum of squares, RMSNorm | [One tile per row](docs/triton.md#row-reductions-and-rmsnorm) | [Shared tree or single-owner fold](docs/cuda.md#synchronized-block-reductions-and-rmsnorm) |
 | RoPE and SwiGLU | [Adjacent pairs and gated activations](docs/nonlinear.md) | — |
 | LayerNorm | [Two-pass population variance](docs/layer.md) | — |
 | Tiled matrix multiplication | [2D grid with partial tiles](docs/matmul.md) | — |

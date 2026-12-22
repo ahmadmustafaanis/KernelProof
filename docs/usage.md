@@ -90,6 +90,8 @@ print(run.reason, run.kernel)
 python3 -m examples.rows       # reductions, RMSNorm and a repair
 python3 -m examples.advanced   # seven advanced Triton source pairs
 python3 -m examples.cuda       # five CUDA pairs and a repair; requires clang++
+python3 -m examples.unrolled   # two stores per lane, both backends
+python3 -m examples.serial     # same CUDA RMSNorm, two different reductions
 python3 -m unittest discover -s tests -v
 ```
 
@@ -109,7 +111,7 @@ The [numerical comparisons](../evidence/README.md) are separate opt-in runs of f
 
 ## Replay a proof
 
-For any proved `result`, save `result.proof` as UTF-8 in a `.lean` file and run `lean` on that file. To replay the checked-in example or export all 13 Triton and 5 CUDA certificates, use **new directories**:
+For any proved `result`, save `result.proof` as UTF-8 in a `.lean` file and run `lean` on that file. To replay the checked-in example or export the 13 Triton and 6 CUDA certificates (including serial RMSNorm), use **new directories**:
 
 ```sh
 lean examples/Difference.lean

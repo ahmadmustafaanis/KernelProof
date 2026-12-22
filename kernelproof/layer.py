@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
 
+from .rows import row_template
 from .frontend import RESERVED, Unsupported, call, function, named, require, zero
 
 
@@ -169,9 +170,9 @@ def certificate(parsed: Layer, kernel_code: str, block: int) -> str:
     require(type(block) is int and block in (32, 64, 128, 256, 512, 1024), 'invalid block')
     output = _Tile(kernel_code, parsed.epsilon).lower()
     eps = Fraction(parsed.epsilon)
-    source = Path(__file__).with_name('rows.lean.in').read_text(encoding='utf8')
     layer = Path(__file__).with_name('layer.lean.in').read_text(encoding='utf8')
-    params = dict(CORRECT=layer, OUTPUT=output, EPS=f'({eps.numerator} / {eps.denominator})',
+    source = row_template(layer)
+    params = dict(OUTPUT=output, EPS=f'({eps.numerator} / {eps.denominator})',
                   B=str(block), WIDTH='', ACTIVE='j < n', ELEMENT='v', REDUCE='rfl')
     for key, value in params.items():
         source = source.replace('@' + key + '@', value)

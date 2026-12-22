@@ -1,5 +1,7 @@
 """Internal numeric and effect IR. Only the source front ends construct programs."""
 from dataclasses import dataclass, field
+from enum import Enum
+from fractions import Fraction
 import operator
 from pathlib import Path
 
@@ -215,3 +217,124 @@ def unrolled_certificate(ref, summary):
     for key, value in args.items():
         source = source.replace('@' + key + '@', str(value))
     return source
+
+
+class Schedule(Enum):
+    LOGICAL = 'logical-row'
+    TILE = 'reverse-tile'
+    TREE = 'halving-tree'
+    SERIAL_N = 'lane-zero-logical-prefix'
+    SERIAL_BLOCK = 'lane-zero-whole-tile'
+
+
+@dataclass(frozen=True)
+class Reduction:
+    square: bool
+    divisor: str | int | None
+    keepdim: bool = False
+
+
+@dataclass(frozen=True)
+class Row:
+    reduction: Reduction
+    epsilon: Fraction | None = None
+    weighted: bool = False
+    divide: bool = False
+    masked: bool = True
+    schedule: Schedule = Schedule.LOGICAL
+
+    @property
+    def rms(self):
+        return self.epsilon is not None
+
+    def result_squared(self, n, block):
+        # Exact positive-input witness: all x=2 and w=3. No approximate sqrt.
+        r = self.reduction
+        divisor = {'N': n, 'BLOCK': block, None: 1}.get(r.divisor, r.divisor)
+        v = Fraction(n * (4 if r.square else 2), divisor)
+        if self.rms:
+            return Fraction(36 if self.weighted else 4) / (v + self.epsilon)
+        return v*v
+
+
+@dataclass(frozen=True)
+class Fill:
+    slot: str
+    element: Value
+
+
+@dataclass(frozen=True)
+class Barrier:
+    """An unconditional, block-wide publication of preceding scratch writes."""
+
+
+@dataclass(frozen=True)
+class Halve:
+    start: str | int
+    condition: str
+    divisor: int
+    owner: str
+    destination: str
+    reads: tuple[str, str]
+    end_of_stage: Barrier
+
+
+@dataclass(frozen=True)
+class Fold:
+    owner: str
+    start: int
+    upper: str | int
+    step: int
+    initial: Fraction
+    read: str
+    publish: int
+
+
+@dataclass(frozen=True)
+class Consume:
+    slot: int
+
+
+def execute_scratch(effects, block):
+    """Symbolically track which aggregate is visible in shared slot zero.
+
+    Only a barrier makes a pending value available to all threads. The two
+    induction rules match *local* loop effects, independent of the final row
+    formula. Lean discharges the corresponding schedule obligation.
+    """
+    pending = visible = result = None
+    x = Value('input', 0)
+    for effect in effects:
+        require(result is None, 'effect after reduction consumption')
+        if isinstance(effect, Fill):
+            require(visible is pending is None and effect.slot == 't', 'initialize scratch[threadIdx.x]')
+            require(effect.element in (x, binary('*', x, x, None)), 'unsupported row summand')
+            pending = Reduction(effect.element != x, None)
+        elif isinstance(effect, Barrier):
+            require(pending is not None, 'unexpected scratch barrier')
+            visible, pending = pending, None
+        elif isinstance(effect, (Fold, Halve)):
+            require(isinstance(visible, Reduction) and pending is None,
+                    'publish initialized scratch with __syncthreads() before reducing')
+            if isinstance(effect, Halve):
+                require(effect.start in ('half', block//2) and effect.condition == 'more' and effect.divisor == 2,
+                        'halve stride from blockDim.x/2 while stride > 0')
+                require(effect.owner == 'active' and effect.destination == 't' and effect.reads == ('t', 'partner'),
+                        'each t < stride must add scratch[t+stride] to its own slot')
+                require(isinstance(effect.end_of_stage, Barrier), 'missing end-of-stage barrier')
+                visible = (visible, Schedule.TREE)
+            else:
+                require(effect.owner == 'first' and effect.publish == 0, 'thread zero must publish scratch[0]')
+                require(effect.initial == effect.start == 0 and effect.step == 1 and effect.read == 'j',
+                        'fold scratch[j] once per iteration, starting at zero')
+                require(effect.upper in ('n', 'block', block), 'fold up to n or the full block')
+                schedule = Schedule.SERIAL_N if effect.upper == 'n' else Schedule.SERIAL_BLOCK
+                pending, visible = (visible, schedule), None
+        elif isinstance(effect, Consume):
+            require(effect.slot == 0 and isinstance(visible, tuple) and pending is None,
+                    'read scratch[0] only after publishing the reduction with __syncthreads()')
+            result = visible
+        else:
+            raise Unsupported('unknown shared-memory effect')
+    require(result is not None, 'incomplete scratch program')
+    return result

@@ -10,7 +10,9 @@ def emit(directory, backend='triton'):
     # Use the same compile-time tile sizes as the two numerical runners.
     directory.mkdir(parents=True, exist_ok=False)
     if backend == 'cuda':
-        from .cuda import CASES as cases
+        from .cuda import CASES
+        from .serial import RMS
+        cases = CASES | {'rms_serial': (CASES['rms'][0], RMS)}
     else:
         cases = rows | advanced
     for name, pair in cases.items():

@@ -1,0 +1,19 @@
+def tileSum (f : Nat → R) : Nat → R
+  | 0 => 0
+  | k+1 => f k + tileSum f k
+
+theorem padding (f : Nat → R) (n b : Nat) (h : n ≤ b) :
+    tileSum (fun j => if j < n then f j else 0) b = rowSum f n := by
+  have same : ∀ k, k ≤ n → tileSum (fun j => if j < n then f j else 0) k = rowSum f k := by
+    intro k
+    induction k with
+    | zero => intro; rfl
+    | succ k ih =>
+      intro hk
+      rw [tileSum, rowSum, ih (by omega), ite_eq_left (by omega)]
+      grind
+  induction h with
+  | refl => exact same n (by omega)
+  | @step b h ih =>
+    rw [tileSum, ih, ite_eq_right (Nat.not_lt_of_ge h)]
+    grind
