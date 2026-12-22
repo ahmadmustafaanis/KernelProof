@@ -38,6 +38,7 @@ class RowKernel(Kernel):
         self.reduction = None  # scratch[0] isn't a result until the final barrier
         self.inside = False
         self.scratch = False
+        self.unmasked = False
 
     def slot(self, node):
         ptr, index = self.address(node)
@@ -61,6 +62,8 @@ class RowKernel(Kernel):
             if (ptr, idx) == ('scratch', 0) and self.reduction is not None:
                 return self.reduction
             if self.inside or self.full:
+                if (ptr, idx) in (('in0', 'i'), ('in1', 't')) and not self.inside:
+                    self.unmasked = True
                 if (ptr, idx) == ('in0', 'i'):
                     return 'x'
                 if (ptr, idx) == ('in1', 't'):
@@ -185,14 +188,14 @@ class RowKernel(Kernel):
         if mask == 'first':
             require(self.slot(dest) == ('out', 'p') and isinstance(role, Reduction),
                     'one scalar per block: out[blockIdx.x] = scratch[0] with optional / n')
-            return Row(role)
+            return Row(role, masked=not self.unmasked)
         require(self.slot(dest) == ('out', 'i') and isinstance(role, Factors),
                 'RMSNorm output must be stored to out[row*n+t]')
         parts = role.parts
         factors = [part for part in parts if isinstance(part, Shift)]
         require(len(factors) == 1 and parts.count('x') == 1 and parts.count('w') <= 1,
                 'expected x * rsqrtf(mean_square + eps) and optional w[t]')
-        return Row(factors[0].reduction, factors[0].eps, 'w' in parts)
+        return Row(factors[0].reduction, factors[0].eps, 'w' in parts, masked=not self.unmasked)
 
 
 def prompt(ref, block):

@@ -92,7 +92,10 @@ def parse_reference(src, width, block, backend='triton'):
     require(backend in ('triton', 'cuda'), 'backend must be triton or cuda')
     require(type(block) is int and block in BLOCKS, f'block must be one of {BLOCKS}')
     require(type(src) is str and src.isascii() and len(src) <= 12000, 'expected ASCII source up to 12000 characters')
-    if backend == 'cuda' and not rows.reduction_reference(src):
+    if backend == 'cuda':
+        if rows.reduction_reference(src):
+            require(width is None or (type(width) is int and 1 <= width <= block), 'width must be in 1..block')
+            return rows.RowParser(src, False)
         require(width is None, 'CUDA pointwise kernels have no row width')
         return Parser(src, False)
     tree = ast.parse(src)
@@ -132,16 +135,16 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
             is_row = isinstance(r, rows.RowParser)
             if is_row:
                 scope = f'N={width}' if width else '1 <= N <= BLOCK'
+                launch = (f'int N. CUDA float arrays, BLOCK={block}, blockDim=(BLOCK,1,1), gridDim=(M,1,1). '
+                          'Scratch is block-local; each __syncthreads publishes a complete snapshot.'
+                          if backend == 'cuda' else 'N, BLOCK; grid=(M,).')
                 contract = ('Exact reals; rsqrt=1/sqrt, decimal epsilon, no IEEE semantics. '
                             f'Contiguous X[M,N], optional W[N], {scope}, M >= 1, '
                             'M*N + BLOCK <= 2^31. Disjoint buffers, inputs then fresh output, '
-                            'N, BLOCK; grid=(M,). Reductions return [M], RMSNorm [M,N].')
+                            f'{launch} Reductions return [M], RMSNorm [M,N].')
             ref = r.parse()
             if backend == 'cuda':
                 if is_row:
-                    contract = contract.replace('N, BLOCK; grid=(M,).', 'int N.')
-                    contract += (f' CUDA float arrays, BLOCK={block}, blockDim=(BLOCK,1,1), gridDim=(M,1,1). '
-                                 'Scratch is block-local; each __syncthreads publishes a complete snapshot.')
                     kernel = cuda_rows.RowKernel(kernel_code, len(r.inputs), block, width).lower()
                 else:
                     kernel = cuda.Pointwise(kernel_code, len(r.inputs)).lower()

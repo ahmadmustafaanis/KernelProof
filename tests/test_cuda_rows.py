@@ -35,7 +35,9 @@ class CudaRows(unittest.TestCase):
         self.assertEqual(check(ref, k, backend='cuda', block=128).status, 'unsupported')
         unmasked = k.replace('n > t ? x[i] : 0.0f', 'x[i]')
         self.assertEqual(check(ref, unmasked, backend='cuda', block=64).status, 'unsupported')
-        self.assertTrue(check(ref, unmasked, backend='cuda', block=64, width=64).verified)
+        full = check(ref, unmasked, backend='cuda', block=64, width=64)
+        self.assertTrue(full.verified, full.message)
+        self.assertIn('if j < 64 then x (addr n p j)', full.proof)
 
     def test_reject_malformed_tree(self):
         ref, k = CASES['rms']

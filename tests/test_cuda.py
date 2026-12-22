@@ -18,7 +18,7 @@ class Screening(unittest.TestCase):
             for payload in ['#include <file>', '%:include <file>', '??=include <file>',
                             '__has_include("file")', '_Pragma("message")', '__asm__("foo");',
                             'import some_module;', 'int x = __LINE__;', 'int x=0;\\\n', '[[deprecated]]',
-                            '/* */ #define n 0', 'template<int T> class C;', 'x' * 13000]:
+                            '/* */ #define n 0', 'template<int T> class C;', 'x' * 13000, 'a+'*500]:
                 with self.subTest(payload=payload[:20]):
                     src = GOOD.replace('    int i', payload + '\n    int i')
                     self.assertEqual(check(REFERENCE, src, backend='cuda').status, 'unsupported')

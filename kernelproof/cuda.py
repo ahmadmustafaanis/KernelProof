@@ -34,6 +34,8 @@ def screen(src):
     require(re.fullmatch(r'[a-zA-Z0-9_ \t\n.,;(){}\[\]+*/<>!=?:\-]+', body)
             and '::' not in body and '[[' not in body,
             'directives, strings, attributes and non-fragment punctuation are forbidden')
+    # Prevent deeply nested expression dumps from growing quadratically.
+    require(len(re.findall(r'\w+|[^\s\w]', body)) <= 700, 'CUDA token budget exceeded')
     for word in re.findall(r'[A-Za-z_]\w*', body):
         require((not word.startswith('_') or word in ('__restrict__', '__restrict', '__shared__', '__syncthreads'))
                 and word not in {'import', 'module', 'asm', 'template', 'extern', 'class', 'struct',
