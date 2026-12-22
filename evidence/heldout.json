@@ -1,0 +1,210 @@
+{
+  "5e13aa1:triton_scalar:kernel": {
+    "status": "unsupported",
+    "verified": false,
+    "message": "line 2: expected x, optional weight, and reciprocal sqrt",
+    "assumptions": "Exact reals; rsqrt=1/sqrt, decimal epsilon, no IEEE semantics. Contiguous X[M,N], optional W[N], 1 <= N <= BLOCK, M >= 1, M*N + BLOCK <= 2^31. Disjoint buffers, inputs then fresh output, N, BLOCK; grid=(M,). Reductions return [M], RMSNorm [M,N].",
+    "witness": null
+  },
+  "5e13aa1:triton_scalar:mutant": {
+    "status": "unsupported",
+    "verified": false,
+    "message": "line 2: expected x, optional weight, and reciprocal sqrt",
+    "assumptions": "Exact reals; rsqrt=1/sqrt, decimal epsilon, no IEEE semantics. Contiguous X[M,N], optional W[N], 1 <= N <= BLOCK, M >= 1, M*N + BLOCK <= 2^31. Disjoint buffers, inputs then fresh output, N, BLOCK; grid=(M,). Reductions return [M], RMSNorm [M,N].",
+    "witness": null
+  },
+  "5e13aa1:triton_matrix:kernel": {
+    "status": "unsupported",
+    "verified": false,
+    "message": "line 2: expected x, optional weight, and reciprocal sqrt",
+    "assumptions": "Exact reals; rsqrt=1/sqrt, decimal epsilon, no IEEE semantics. Contiguous X[M,N], optional W[N], 1 <= N <= BLOCK, M >= 1, M*N + BLOCK <= 2^31. Disjoint buffers, inputs then fresh output, N, BLOCK; grid=(M,). Reductions return [M], RMSNorm [M,N].",
+    "witness": null
+  },
+  "5e13aa1:triton_matrix:mutant": {
+    "status": "unsupported",
+    "verified": false,
+    "message": "line 2: expected x, optional weight, and reciprocal sqrt",
+    "assumptions": "Exact reals; rsqrt=1/sqrt, decimal epsilon, no IEEE semantics. Contiguous X[M,N], optional W[N], 1 <= N <= BLOCK, M >= 1, M*N + BLOCK <= 2^31. Disjoint buffers, inputs then fresh output, N, BLOCK; grid=(M,). Reductions return [M], RMSNorm [M,N].",
+    "witness": null
+  },
+  "5e13aa1:cuda_scalar:kernel": {
+    "status": "unsupported",
+    "verified": false,
+    "message": "line 2: expected x, optional weight, and reciprocal sqrt",
+    "assumptions": "Exact reals; rsqrt=1/sqrt, decimal epsilon, no IEEE semantics. Contiguous X[M,N], optional W[N], 1 <= N <= BLOCK, M >= 1, M*N + BLOCK <= 2^31. Disjoint buffers, inputs then fresh output, int N. CUDA float arrays, BLOCK=64, blockDim=(BLOCK,1,1), gridDim=(M,1,1). Scratch is block-local; each __syncthreads publishes a complete snapshot. Reductions return [M], RMSNorm [M,N].",
+    "witness": null
+  },
+  "5e13aa1:cuda_scalar:mutant": {
+    "status": "unsupported",
+    "verified": false,
+    "message": "line 2: expected x, optional weight, and reciprocal sqrt",
+    "assumptions": "Exact reals; rsqrt=1/sqrt, decimal epsilon, no IEEE semantics. Contiguous X[M,N], optional W[N], 1 <= N <= BLOCK, M >= 1, M*N + BLOCK <= 2^31. Disjoint buffers, inputs then fresh output, int N. CUDA float arrays, BLOCK=64, blockDim=(BLOCK,1,1), gridDim=(M,1,1). Scratch is block-local; each __syncthreads publishes a complete snapshot. Reductions return [M], RMSNorm [M,N].",
+    "witness": null
+  },
+  "5e13aa1:cuda_matrix:kernel": {
+    "status": "unsupported",
+    "verified": false,
+    "message": "expected x and optional RMSNorm weight",
+    "assumptions": "Exact arithmetic, not IEEE; equal contiguous disjoint float arrays, inputs in order, fresh output then int N. 1 <= N <= 2147482624. CUDA grid=(ceil(N/block),1,1), blockDim=(block,1,1), one thread per element.",
+    "witness": null
+  },
+  "5e13aa1:cuda_matrix:mutant": {
+    "status": "unsupported",
+    "verified": false,
+    "message": "expected x and optional RMSNorm weight",
+    "assumptions": "Exact arithmetic, not IEEE; equal contiguous disjoint float arrays, inputs in order, fresh output then int N. 1 <= N <= 2147482624. CUDA grid=(ceil(N/block),1,1), blockDim=(block,1,1), one thread per element.",
+    "witness": null
+  },
+  "38586b0:triton_scalar:kernel": {
+    "status": "proved",
+    "verified": true,
+    "message": "Lean verified safety, unique coverage and all stored values",
+    "assumptions": "Compositional graph, exact ordered-field arithmetic, not IEEE. 2 inputs [M,N] in order, fresh output [M]; contiguous disjoint buffers. M >= 1, 1 <= N <= 64, M*N + 64 <= 2^31. Triton grid=(M,), arguments inputs, output, N, BLOCK=64.",
+    "witness": null,
+    "replayed": true,
+    "proof_sha256": "b56c38fd543aefe85e3f504ec903bc2b1df1422e32833ab1cfa35012c9c545fa"
+  },
+  "38586b0:triton_scalar:mutant": {
+    "status": "disproved",
+    "verified": false,
+    "message": "Row graphs disagree under exact arithmetic",
+    "assumptions": "Compositional graph, exact ordered-field arithmetic, not IEEE. 2 inputs [M,N] in order, fresh output [M]; contiguous disjoint buffers. M >= 1, 1 <= N <= 64, M*N + 64 <= 2^31. Triton grid=(M,), arguments inputs, output, N, BLOCK=64.",
+    "witness": {
+      "M": 1,
+      "N": 1,
+      "index": [
+        0
+      ],
+      "inputs": {
+        "x": [
+          [
+            -1
+          ]
+        ],
+        "y": [
+          [
+            4
+          ]
+        ]
+      },
+      "expected": "72",
+      "actual": "96"
+    }
+  },
+  "38586b0:triton_matrix:kernel": {
+    "status": "inconclusive",
+    "verified": false,
+    "message": "Lean failed: <stdin>:192:146: error: (kernel) deep recursion detected, use `set_option maxRecDepth <num>` to increase the limit\n'safety' depends on axioms: [propext, Classical.choice, Quot.sound]\n'correct' depends on axioms: [propext, Classical.choice, Quot.sound, agreement._proof_1_5]\n",
+    "assumptions": "Compositional graph, exact ordered-field arithmetic, not IEEE. 2 inputs [M,N] in order, fresh output [M,N]; contiguous disjoint buffers. M >= 1, 1 <= N <= 64, M*N + 64 <= 2^31. Triton grid=(M,), arguments inputs, output, N, BLOCK=64.",
+    "witness": null
+  },
+  "38586b0:triton_matrix:mutant": {
+    "status": "disproved",
+    "verified": false,
+    "message": "Row graphs disagree under exact arithmetic",
+    "assumptions": "Compositional graph, exact ordered-field arithmetic, not IEEE. 2 inputs [M,N] in order, fresh output [M,N]; contiguous disjoint buffers. M >= 1, 1 <= N <= 64, M*N + 64 <= 2^31. Triton grid=(M,), arguments inputs, output, N, BLOCK=64.",
+    "witness": {
+      "M": 1,
+      "N": 1,
+      "index": [
+        0,
+        0
+      ],
+      "inputs": {
+        "x": [
+          [
+            -2
+          ]
+        ],
+        "y": [
+          [
+            0
+          ]
+        ]
+      },
+      "expected": "6",
+      "actual": "4"
+    }
+  },
+  "38586b0:cuda_scalar:kernel": {
+    "status": "proved",
+    "verified": true,
+    "message": "Lean verified safety, unique coverage and all stored values",
+    "assumptions": "Compositional graph, exact ordered-field arithmetic, not IEEE. 2 inputs [M,N] in order, fresh output [M]; contiguous disjoint buffers. M >= 1, 1 <= N <= 64, M*N + 64 <= 2^31. CUDA const float* inputs, float* output, int n=N; grid=(M,1,1), block=(64,1,1). Only thread zero scans and writes each row.",
+    "witness": null,
+    "replayed": true,
+    "proof_sha256": "3a02933d47d75e83a643494c146bcb3f731acbb45c97315860a0df51df5b4673"
+  },
+  "38586b0:cuda_scalar:mutant": {
+    "status": "disproved",
+    "verified": false,
+    "message": "Row graphs disagree under exact arithmetic",
+    "assumptions": "Compositional graph, exact ordered-field arithmetic, not IEEE. 2 inputs [M,N] in order, fresh output [M]; contiguous disjoint buffers. M >= 1, 1 <= N <= 64, M*N + 64 <= 2^31. CUDA const float* inputs, float* output, int n=N; grid=(M,1,1), block=(64,1,1). Only thread zero scans and writes each row.",
+    "witness": {
+      "M": 1,
+      "N": 1,
+      "index": [
+        0
+      ],
+      "inputs": {
+        "a": [
+          [
+            -1
+          ]
+        ],
+        "b": [
+          [
+            4
+          ]
+        ]
+      },
+      "expected": "-11",
+      "actual": "-3"
+    }
+  },
+  "38586b0:cuda_matrix:kernel": {
+    "status": "proved",
+    "verified": true,
+    "message": "Lean verified safety, unique coverage and all stored values",
+    "assumptions": "Compositional graph, exact ordered-field arithmetic, not IEEE. 3 inputs [M,N] in order, fresh output [M,N]; contiguous disjoint buffers. M >= 1, 1 <= N <= 64, M*N + 64 <= 2^31. CUDA const float* inputs, float* output, int n=N; grid=(M,1,1), block=(64,1,1). Only thread zero scans and writes each row.",
+    "witness": null,
+    "replayed": true,
+    "proof_sha256": "c21dc2294f441e498df530931d1a854362c911abc728df2f2408320bb6da54fb"
+  },
+  "38586b0:cuda_matrix:mutant": {
+    "status": "disproved",
+    "verified": false,
+    "message": "Row graphs disagree under exact arithmetic",
+    "assumptions": "Compositional graph, exact ordered-field arithmetic, not IEEE. 3 inputs [M,N] in order, fresh output [M,N]; contiguous disjoint buffers. M >= 1, 1 <= N <= 64, M*N + 64 <= 2^31. CUDA const float* inputs, float* output, int n=N; grid=(M,1,1), block=(64,1,1). Only thread zero scans and writes each row.",
+    "witness": {
+      "M": 1,
+      "N": 2,
+      "index": [
+        0,
+        0
+      ],
+      "inputs": {
+        "left": [
+          [
+            3,
+            -4
+          ]
+        ],
+        "right": [
+          [
+            7,
+            -8
+          ]
+        ],
+        "gain": [
+          [
+            -4,
+            2
+          ]
+        ]
+      },
+      "expected": "58",
+      "actual": "74"
+    }
+  }
+}

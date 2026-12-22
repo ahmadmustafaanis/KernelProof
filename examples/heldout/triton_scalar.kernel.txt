@@ -1,0 +1,13 @@
+@triton.jit
+def contrast_kernel(X, Y, Out, N, BLOCK: tl.constexpr):
+    r = tl.program_id(0)
+    j = tl.arange(0, BLOCK)
+    live = j < N
+    x = tl.load(X + r*N + j, mask=live, other=0)
+    y = tl.load(Y + r*N + j, mask=live, other=0)
+    mix = 2 * x + y
+    local = tl.sum(y * mix, axis=0)
+    mass = tl.sum(y, axis=0)
+    balance = tl.sum(mix, axis=0)
+    score = 3 * (2 * local + mass * balance)
+    tl.store(Out + r, score)

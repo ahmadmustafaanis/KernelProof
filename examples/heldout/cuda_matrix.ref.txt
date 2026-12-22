@@ -1,0 +1,7 @@
+def gap_shift(left, right, gain):
+    gap = left - right
+    center = torch.mean(gap, dim=1, keepdim=True)
+    spread = torch.mean(torch.abs(gap - center), dim=1, keepdim=True)
+    lower = left - spread
+    upper = right + spread
+    return lower * (1 + gain) + upper * (1 - gain)

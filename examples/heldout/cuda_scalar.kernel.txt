@@ -1,0 +1,16 @@
+extern "C" __global__ void paired_energy_kernel(const float* A, const float* B, float* Out, int n) {
+    int row = blockIdx.x;
+    if (threadIdx.x != 0) return;
+    float first = 0.0f;
+    float second = 0.0f;
+    float mixed = 0.0f;
+    for (int j = 0; j < n; ++j) {
+        float x = A[row*n+j];
+        float y = B[row*n+j];
+        first += x;
+        second += y;
+        mixed += y * (2.0f * x + y);
+    }
+    float coupling = first * first + first * second - 2.0f * second * second;
+    Out[row] = 3.0f * mixed + coupling;
+}

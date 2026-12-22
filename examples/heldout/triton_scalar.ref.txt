@@ -1,0 +1,8 @@
+def contrast_score(x, y):
+    high = x + 2 * y
+    low = x - y
+    high_energy = torch.sum(high.square(), dim=1)
+    low_energy = torch.sum(low.square(), dim=1)
+    high_total = torch.sum(high, dim=1)
+    low_total = torch.sum(low, dim=1)
+    return 2 * (high_energy - low_energy) + high_total.square() - low_total.square()

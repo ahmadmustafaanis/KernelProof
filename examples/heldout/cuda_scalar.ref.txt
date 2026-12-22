@@ -1,0 +1,8 @@
+def paired_energy(a, b):
+    wide = a + 2 * b
+    narrow = a - b
+    wide_energy = torch.sum(wide.square(), dim=1)
+    narrow_energy = torch.sum(narrow.square(), dim=1)
+    wide_total = torch.sum(wide, dim=1)
+    narrow_total = torch.sum(narrow, dim=1)
+    return wide_energy - narrow_energy + wide_total * narrow_total

@@ -1,0 +1,25 @@
+extern "C" __global__ void gap_shift_kernel(const float* Left, const float* Right, const float* Gain, float* Out, int n) {
+    int row = blockIdx.x;
+    if (threadIdx.x != 0) return;
+    float gap_total = 0.0f;
+    for (int j = 0; j < n; ++j) {
+        float a = Left[row*n+j];
+        float b = Right[row*n+j];
+        gap_total += a - b;
+    }
+    float baseline = gap_total / n;
+    float distance_total = 0.0f;
+    for (int j = 0; j < n; ++j) {
+        float x = Left[row*n+j];
+        float y = Right[row*n+j];
+        distance_total += fabsf(x - y - baseline);
+    }
+    float spread = distance_total / n;
+    float correction = 2.0f * spread;
+    for (int j = 0; j < n; ++j) {
+        float u = Left[row*n+j];
+        float v = Right[row*n+j];
+        float g = Gain[row*n+j];
+        Out[row*n+j] = u + v + g * (u - v - correction);
+    }
+}

@@ -1,0 +1,13 @@
+@triton.jit
+def spill_kernel(X, Y, Out, N, BLOCK: tl.constexpr):
+    r = tl.program_id(0)
+    j = tl.arange(0, BLOCK)
+    live = j < N
+    x = tl.load(X + r*N + j, mask=live, other=0)
+    y = tl.load(Y + r*N + j, mask=live, other=0)
+    threshold = tl.sum(x + x - y, axis=0) / N
+    spill = tl.maximum(x + y - threshold, 0)
+    weighted = spill * (x + 1) - spill * y
+    lift = tl.sum(tl.where(live, weighted, 0), axis=0) / N
+    adjusted = y * spill + lift * (x - spill + 2)
+    tl.store(Out + r*N + j, adjusted, mask=live)

@@ -1,0 +1,5 @@
+def spill_adjustment(x, y):
+    threshold = torch.mean(2 * x - y, dim=1, keepdim=True)
+    spill = torch.relu(x + y - threshold)
+    lift = torch.mean(spill * (x - y + 1), dim=1, keepdim=True)
+    return (x + 1) * lift + (y - lift) * spill

@@ -60,6 +60,8 @@ You can submit a **new formula without registering its name or writing a proof**
 
 For example, `python3 -m examples.composition` verifies a PyTorch sum of squared differences against Triton and CUDA implementations that accumulate three separate sums. Lean checks the algebraic recombination, masking and output ownership. See the [accepted language and limits](docs/composition.md) before applying the result to your launch.
 
+**Blind evaluation:** the [frozen verifier](evidence/heldout.md) proved 3 of 4 previously unseen implementations, found exact counterexamples for all 4 arithmetic mutations and returned `inconclusive` on one implementation. No verifier changes were made after seeing the challenges.
+
 ## Verification levels
 
 `print(result.summary())` shows eight levels. Use `result.levels['L6'].metrics` for the numerical details or run `python3 -m examples.hierarchy`.
