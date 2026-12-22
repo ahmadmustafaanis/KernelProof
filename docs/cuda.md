@@ -8,6 +8,30 @@ Pass one ASCII `[extern "C"] __global__ void` function of at most 12,000 charact
 
 **Pointwise.** Flat arrays of length `1 <= n <= 2147482624`. Launch `<<<ceil(n/block), block>>>`, Y/Z extents one. `block` is the API's tile size (default 128). Use `blockIdx.x * blockDim.x + threadIdx.x`, permitting typed index temporaries, commuted multiplication/addition, `int`/`unsigned` and `const`. Select exactly the live lanes with `if (i < n) { ... }` or `if (i >= n) return; ...` or reversed comparisons. No array reads before the guard. Inside it use fresh `float` temporaries, `input[i]`, `+ - *`, unary minus, integer constants 0–32767 (also integer-valued `f` literals), and one final `out[i] = ...`. No other stores, mutation, pointer arithmetic, narrowing, helper calls or control flow. The same expression IR, exact integer counterexample probes and Lean pointwise coverage/uniqueness and polynomial proofs used for Triton apply to the CUDA thread model.
 
+## Synchronized block reductions and RMSNorm
+
+`examples/cuda_fixed.cu` contains the complete standalone kernels, and `examples.cuda.CASES` pairs each definition with its PyTorch reference. The PyTorch grammar and arithmetic assumptions are the same as for [row reductions](../README.md#row-reductions-and-rmsnorm). Use contiguous `X[M,N]`, optional per-column `W[N]`, fresh `Out[M]` (scalar reduction) or `Out[M,N]` (RMSNorm), then `int N`. Launch `<<<M, block>>>` with `block` matching the literal shared array size, a power of two from 32 to 1024. `M >= 1`, `1 <= N <= block`, `M*N + block <= 2^31`. Setting `width` specializes the theorem to that width. Input loads without a mask require explicit `width=block`.
+
+```cuda
+extern "C" __global__ void row_sum(const float* x, float* out, int n) {
+    __shared__ float buf[128];
+    int t = threadIdx.x;
+    int i = blockIdx.x*n + t;
+    float a = t < n ? x[i] : 0.0f;
+    buf[t] = a;
+    __syncthreads();
+    for (int s = blockDim.x/2; s > 0; s >>= 1) {
+        if (t < s) buf[t] += buf[t+s];
+        __syncthreads();
+    }
+    if (t == 0) out[blockIdx.x] = buf[0];
+}
+```
+
+For mean divide by `n`, not padded block size. For squares initialize `buf[t] = a*a;`. For weighted RMSNorm also take `const float* w` before `out`, and replace the last `if` with `if (t < n) out[i] = a * rsqrtf(buf[0] / n + 1e-5f) * w[t];`. Use `f` literals for a positive decimal epsilon. Both `check` and `generate` select this grammar from the PyTorch reference. Fresh temporaries, commuted index arithmetic, reversed comparisons, a `>> 1` initial stride, `/= 2` updates, equivalent explicit additions and regrouped RMS products are accepted. Other arbitrary loops, atomics, warp shuffles, inter-block communication and multi-tile rows are not.
+
+`kernelproof/cuda_rows.py` tracks declaration identities and values, including the loading phase, per-lane initialization, a uniform loop with one lower-half update and an unconditional barrier every iteration, and the final output phase. `kernelproof/cuda_tree.lean.in` models **each halving stage**, not a sum oracle. `stageBounds` proves by recursion that the shared indices are in bounds and that distinct active threads' reads and writes are disjoint in each stage. `stageSum` and `treeSum` prove by induction that reduction of the power-of-two block equals the sum of its initialized entries. Padding and the row proof then connect that result to the requested scalar or normalization. `correct` identifies the unique writer (thread zero per block for scalar results). The model assumes private per-block scratch, that all participating threads execute each step, and that each checked barrier publishes a complete snapshot before the next step. This rules out conflicts in the modeled tree; it is not a CUDA memory-model proof for arbitrary concurrent programs.
+
 ## Trust and execution boundary
 
 `kernelproof/cuda.py` screens input before invoking Clang: no line splices, trigraphs, preprocessor directives or digraph directives, imports, header names, arbitrary strings, compiler builtins or unrecognized reserved identifiers. Comments are removed before the sanitized text is sent over stdin. Clang runs in CUDA syntax-only mode via `-cc1`, with a fixed minimal declaration prelude, no standard or builtin includes, a fresh working directory, a minimal environment and a timeout. It does **not** invoke a linker, emit executable code, run the user function, invoke nvcc or use the GPU. Invalid syntax and unsupported AST shapes are rejected. A missing tool gives `inconclusive`, never a proof.

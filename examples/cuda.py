@@ -11,7 +11,12 @@ def kernels():
 
 SOURCES = kernels()
 REFERENCE = triton['fused'][0]
+CASES = {name: (triton['squares' if name == 'row_squares' else name][0], SOURCES[name])
+         for name in ('fused', 'row_sum', 'row_mean', 'row_squares', 'rms')}
 if __name__ == '__main__':
+    for name, pair in CASES.items():
+        result = check(*pair, backend='cuda')
+        print(name, result.status, result.message)
     replies = iter([SOURCES['fused_wrong'], SOURCES['fused']])
     run = generate(REFERENCE, provider=lambda _: next(replies), backend='cuda')
     for attempt in run.trace:

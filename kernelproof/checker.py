@@ -11,7 +11,7 @@ import tempfile
 from typing import Literal
 
 from .frontend import Parser, require
-from . import cuda, rows, nonlinear, layer, matmul, softmax, flash
+from . import cuda, cuda_rows, cuda_tree, rows, nonlinear, layer, matmul, softmax, flash
 
 CONTRACT = ('Exact commutative-ring arithmetic, not IEEE floats. Equal contiguous 1-D '
             'tensors, 1 <= N <= 2147482624, disjoint buffers, inputs in positional '
@@ -92,7 +92,7 @@ def parse_reference(src, width, block, backend='triton'):
     require(backend in ('triton', 'cuda'), 'backend must be triton or cuda')
     require(type(block) is int and block in BLOCKS, f'block must be one of {BLOCKS}')
     require(type(src) is str and src.isascii() and len(src) <= 12000, 'expected ASCII source up to 12000 characters')
-    if backend == 'cuda':
+    if backend == 'cuda' and not rows.reduction_reference(src):
         require(width is None, 'CUDA pointwise kernels have no row width')
         return Parser(src, False)
     tree = ast.parse(src)
@@ -138,7 +138,13 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
                             'N, BLOCK; grid=(M,). Reductions return [M], RMSNorm [M,N].')
             ref = r.parse()
             if backend == 'cuda':
-                kernel = cuda.Pointwise(kernel_code, len(r.inputs)).lower()
+                if is_row:
+                    contract = contract.replace('N, BLOCK; grid=(M,).', 'int N.')
+                    contract += (f' CUDA float arrays, BLOCK={block}, blockDim=(BLOCK,1,1), gridDim=(M,1,1). '
+                                 'Scratch is block-local; each __syncthreads publishes a complete snapshot.')
+                    kernel = cuda_rows.RowKernel(kernel_code, len(r.inputs), block, width).lower()
+                else:
+                    kernel = cuda.Pointwise(kernel_code, len(r.inputs)).lower()
             else:
                 k = rows.RowParser(kernel_code, True, width == block) if is_row else Parser(kernel_code, True)
                 require(len(r.inputs) == len(k.inputs), 'wrong number of input pointers')
@@ -151,9 +157,13 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
             if witness is not None:
                 return Result('disproved', 'Output differs under exact arithmetic', block,
                               witness, assumptions=contract)
-            proof = rows.certificate(ref, kernel, block, width) if is_row else certificate(ref, kernel, block)
-            if backend == 'cuda':
-                proof = proof.replace('A lane performs', 'A CUDA thread performs')
+            if is_row:
+                builder = cuda_tree if backend == 'cuda' else rows
+                proof = builder.certificate(ref, kernel, block, width)
+            else:
+                proof = certificate(ref, kernel, block)
+                if backend == 'cuda':
+                    proof = proof.replace('A lane performs', 'A CUDA thread performs')
         error = prove(proof)
     except (SyntaxError, RecursionError, ValueError, OverflowError) as exc:
         return Result('unsupported', str(exc)[:500], block, assumptions=contract)

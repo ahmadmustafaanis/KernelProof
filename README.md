@@ -43,6 +43,19 @@ run = generate(ref, backend="cuda", provider=lambda messages: next(answers))
 print([a.result.status for a in run.trace])  # disproved, proved
 ```
 
+CUDA also supports **one-block-per-row shared-memory reductions and RMSNorm**. These use a synchronized halving tree, not the Triton reduction implementation. The static checker rejects missing or divergent barriers and wrong reduction partners. The 128-thread example below handles widths 1 through 128, including partial rows.
+
+```python
+from examples.cuda import CASES
+from kernelproof import check
+ref, kernel = CASES['rms']  # also row_sum, row_mean, row_squares
+result = check(ref, kernel, backend='cuda', block=128)
+print(result.status, result.assumptions)
+print(check(ref, kernel.replace('1e-5f', '1e-6f'), backend='cuda').witness)
+```
+
+Run `python3 -m examples.cuda` for all five CUDA pairs. To independently replay, run `python3 -m examples.certificates cuda_proofs --backend cuda` then `lean cuda_proofs/rms.lean`. Neither command runs the kernels.
+
 ## Check
 
 ```python
@@ -206,7 +219,7 @@ For real generation use the same `provider=` interface above. The reference sele
 
 ## What is trusted
 
-1. The trusted front ends in `kernelproof/` use Python ASTs. Routing by operator name is only a hint; each backend validates the entire reference and candidate. The pointwise backend lowers arithmetic to an expression tree. The row, tile and attention backends also track shapes, loop state and effects as appropriate. Each checks **all** statements and memory operations, even unused loads. It recognizes index, lane and mask forms structurally; a different form cannot silently enter the canonical Lean model. This translator and its mapping to idealized PyTorch/Triton semantics are trusted, **not themselves formally verified**. The checker is not a compiler or a guarantee that supplied Python will compile. It never imports or evaluates source.
+1. The trusted front ends in `kernelproof/` use Python ASTs for PyTorch and Triton and Clang CUDA ASTs for CUDA C++. Routing by operator name is only a hint; each backend validates the entire reference and candidate. The pointwise backend lowers arithmetic to an expression tree. The row, tile and attention backends also track shapes, loop state and effects as appropriate. Each checks **all** statements and memory operations, even unused loads. It recognizes index, lane and mask forms structurally; a different form cannot silently enter the canonical Lean model. This translator and its mapping to idealized PyTorch/Triton semantics are trusted, **not themselves formally verified**. The checker is not a compiler or a guarantee that supplied Python will compile. It never imports or evaluates source.
 2. Pointwise, rotation, gate and single-tile row checks try bounded exact probes for a witness. Other backends reject unrecognized variants as unsupported rather than constructing counterexamples. Passing those probes never implies correctness. For pointwise proofs it instantiates `kernelproof/proof.lean.in` with block numerals, numbered inputs, literal integers and fixed operators only. No supplied names, code, tactics or model-provided proofs are spliced in. In the Lean model `xs j i` means input `j` at element `i`.
 3. In the pointwise backend, `safety` proves the signed index bound for every launched lane, including tail lanes, and that active accesses are in range. `coverage` constructs the unique program/lane by division and remainder. `agreement` proves the polynomial identity. `correct` joins these to show every valid index has exactly one active writer storing the reference value. This is an extensional memory model, not a simulation of GPU instructions. Disjointness, the recognized access pattern and absence of other effects are essential.
 4. Trust the local Python/Lean installations, template, process environment and Lean kernel. Lean runs in a fresh directory, with a 20 s timeout and warnings as errors. Both final theorem axiom reports must be present and limited to `propext`, `Classical.choice`, `Quot.sound`. Review the emitted certificate and replay it independently. Source caps and timeouts are defensive limits, not an OS sandbox for a hostile multi-tenant service.

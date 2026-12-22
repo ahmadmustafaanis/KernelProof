@@ -1,0 +1,96 @@
+-- Scratch is block-local. Each unconditional barrier publishes a complete
+-- snapshot to the next stage. Slots outside [0,block) are never accessed.
+def stage (a : Nat → R) (s t : Nat) : R :=
+  if t < s then a t + a (t+s) else a t
+
+def runTree (a : Nat → R) (s : Nat) : Nat → R :=
+  if s = 0 then a else runTree (stage a s) (s/2)
+termination_by s
+decreasing_by omega
+
+def tileSum (a : Nat → R) (b : Nat) : R := runTree a (b/2) 0
+
+-- Active t reads t and t+s and writes t. A different active lane u
+-- cannot write either of these locations. Include every halving step.
+def stagesSafe (b s : Nat) : Prop :=
+  if s = 0 then True else
+    (∀ t, t < s → t < b ∧ t+s < b ∧ t ≠ t+s ∧
+      ∀ u, u < s → u ≠ t → u ≠ t+s ∧ u+s ≠ t ∧ u+s ≠ t+s) ∧ stagesSafe b (s/2)
+termination_by s
+decreasing_by omega
+
+theorem stageBounds (b s : Nat) (h : s+s ≤ b) : stagesSafe b s := by
+  rw [stagesSafe]
+  split
+  · trivial
+  · refine ⟨?_, stageBounds b (s/2) (by omega)⟩
+    intro t ht
+    refine ⟨by omega, by omega, by omega, ?_⟩
+    intro u hu ne
+    omega
+termination_by s
+decreasing_by omega
+
+theorem treeSafety : 0 < @B@ ∧ stagesSafe @B@ (@B@/2) :=
+  ⟨by decide, stageBounds _ _ (by decide)⟩
+
+theorem splitSum (a : Nat → R) (s k : Nat) :
+    rowSum a (s+k) = rowSum a s + rowSum (fun i => a (i+s)) k := by
+  induction k with
+  | zero => rw [rowSum]; grind
+  | succ k ih =>
+    rw [Nat.add_succ, rowSum, ih, rowSum, Nat.add_comm s k]
+    grind
+
+theorem stageSum (a : Nat → R) (s k : Nat) (h : k ≤ s) :
+    rowSum (stage a s) k = rowSum a k + rowSum (fun i => a (i+s)) k := by
+  induction k with
+  | zero => simp only [rowSum]; grind
+  | succ k ih =>
+    rw [rowSum, rowSum, rowSum, ih (by omega), stage,
+        ite_eq_left (show k < s by omega)]
+    grind
+
+-- The first half of the new snapshot sums to the whole old active prefix.
+theorem treeSum (a : Nat → R) (d : Nat) : tileSum a (2^d) = rowSum a (2^d) := by
+  induction d generalizing a with
+  | zero =>
+    change runTree a 0 0 = rowSum a 1
+    rw [runTree, ite_eq_left rfl, rowSum, rowSum]
+    grind
+  | succ d ih =>
+    let s := 2^d
+    have pos : 0 < s := Nat.pow_pos (by decide)
+    have size : 2^(d+1) = s+s := by rw [Nat.pow_succ, Nat.mul_two]
+    rw [size, tileSum, show (s+s)/2 = s by omega, runTree, ite_eq_right (by omega)]
+    change tileSum (stage a s) s = _
+    rw [ih, stageSum _ s s (Nat.le_refl _), splitSum a s s]
+
+theorem padding (f : Nat → R) (n b : Nat) (h : n ≤ b)
+    (size : b = 2^@DEPTH@ := by decide) :
+    tileSum (fun j => if j < n then f j else 0) b = rowSum f n := by
+  have same : ∀ k, k ≤ n → rowSum (fun j => if j < n then f j else 0) k = rowSum f k := by
+    intro k
+    induction k with
+    | zero => intro; rfl
+    | succ k ih =>
+      intro hk
+      rw [rowSum, rowSum, ih (by omega), ite_eq_left (by omega)]
+  have padded : ∀ b, n ≤ b → rowSum (fun j => if j < n then f j else 0) b = rowSum f n := by
+    intro b hb
+    induction hb with
+    | refl => exact same n (by omega)
+    | @step b hb ih =>
+      rw [rowSum, ih, ite_eq_right (Nat.not_lt_of_ge hb)]
+      grind
+  rw [size] at h ⊢
+  exact (treeSum _ @DEPTH@).trans (padded _ h)
+
+@SCALAR@
+-- For scalar reductions only lane zero writes the block's output.
+theorem correct (x : Nat → R) (m n p : Nat) (hp : p < m)
+    (shape : 0 < n ∧ n ≤ @B@) @WIDTH@ :
+    ∃ q t, q < m ∧ t < @B@ ∧ t = 0 ∧ q = p ∧ stored x n q = spec x n p ∧
+      ∀ u v, u < m → v < @B@ → v = 0 → u = p → u = q ∧ v = t := by
+  obtain ⟨q, hq, eq, val, one⟩ := rowCorrect x m n p hp shape @ARG@
+  exact ⟨q, 0, hq, by decide, rfl, eq, val, fun u _ hu _ hv e => ⟨one u hu e, hv⟩⟩
