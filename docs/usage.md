@@ -31,6 +31,8 @@ One JSON object on stdout contains `status`, `verified`, `message`, `backend`, `
 
 For a complete example including fixture creation, exit-code handling, bounded repair and replay, see [AGENTS.md](../AGENTS.md). Agents operating in other repositories can use the installed command and follow that same protocol without copying KernelProof into their project.
 
+The JSON `levels` object provides [L1–L8 evidence](report.md). Use `--dtype float16|float32|float64` to select probe precision, `--atol` and `--rtol` for tolerances, `--observations FILE` for captured data or `--dtype off` for static-only checking. The exit code remains the exact verdict.
+
 ## Check a Triton kernel
 
 ```python

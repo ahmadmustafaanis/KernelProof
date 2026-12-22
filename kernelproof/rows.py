@@ -226,6 +226,22 @@ def row_template(correct, schedule=Schedule.TILE, block=None, scalar=False):
     return source
 
 
+def geometry(kernel, block, width):
+    active = 'n' if kernel.masked else str(block)
+    return dict(B=str(block), WIDTH=f'(_width : n = {width})' if width else '',
+                ACTIVE=f'j < {active}', STORE=f'k < {active}', OTHER=f'v < {active}')
+
+
+def layout(kernel, block, width):
+    source = row_template('', kernel.schedule, block)
+    prefix, marker, _ = source.partition('def element ')
+    require(marker and (kernel.masked or width == block), 'invalid row layout')
+    source = prefix + template('row_layout')
+    for key, value in geometry(kernel, block, width).items():
+        source = source.replace('@' + key + '@', value)
+    return source
+
+
 def certificate(ref, kernel, block, width):
     require(type(block) is int and block in (32, 64, 128, 256, 512, 1024), 'invalid block size')
     require(width is None or (type(width) is int and 1 <= width <= block), 'width must be in 1..block')
@@ -241,10 +257,8 @@ def certificate(ref, kernel, block, width):
                 (width == divisor or (divisor == 'BLOCK' and width == block)),
                 'denominator must match the logical width')
     source = row_template(template('rms' if ref.rms else 'reduce'), kernel.schedule, block, not ref.rms)
-    active = 'n' if kernel.masked else str(block)
-    params = dict(WEIGHT='w' if ref.weighted else '', B=str(block), WIDTH=f'(_width : n = {width})' if width else '',
-                  ARG='_width' if width else '', ACTIVE=f'j < {active}', STORE=f'k < {active}',
-                  OTHER=f'v < {active}', ELEMENT='v * v' if ref.reduction.square else 'v',
+    params = dict(**geometry(kernel, block, width), WEIGHT='w' if ref.weighted else '',
+                  ARG='_width' if width else '', ELEMENT='v * v' if ref.reduction.square else 'v',
                   REDUCE=('' if kernel.masked else 'rw [_width]\n  ') + 'split <;> grind',
                   REF=formula(ref, True, block), KERNEL=formula(kernel, False, block),
                   DENOM='rw [_width]' if other_den else '')

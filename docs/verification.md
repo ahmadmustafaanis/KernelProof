@@ -4,6 +4,8 @@
 
 ## Read the result
 
+See [the eight-level report](report.md) for the difference between structural checks, Lean proofs, modeled floating-point probes and recorded outputs.
+
 | `result.status` | Evidence | What to do |
 |---|---|---|
 | `proved` | Lean checked the modeled safety, coverage and value claims. `result.proof` contains the standalone certificate. | Check `result.assumptions`, the selected `result.block` and any width specialization against your launch. |
@@ -45,5 +47,5 @@ Lean runs in a fresh directory with a 20-second timeout and warnings treated as 
 
 - [LARK](https://arxiv.org/abs/2611.02028) separates functional and memory behavior under exact arithmetic. KernelProof is narrower and trusts its front ends.
 - [VeriTile](https://github.com/VeriInfra-Lab/VeriTile) distinguishes mathematical and machine semantics. KernelProof uses its own Lean models, not VeriTile's DSL.
-- [Logos Research](https://www.logosresearch.ai/blog/verified-gpu-kernels/) describes deterministic translation and concrete counterexamples. Unlike that case study, KernelProof does not model Float32 behavior.
+- [Logos Research](https://www.logosresearch.ai/blog/verified-gpu-kernels/) describes deterministic translation and concrete counterexamples. Unlike that case study, KernelProof does not formally verify Float32 behavior.
 - [Anthropic, Building effective agents](https://www.anthropic.com/research/building-effective-agents) motivates the evaluator–optimizer loop. Here a deterministic verifier replaces a model judge. [OpenAI, Check an agent's work with outcomes](https://developers.openai.com/api/docs/guides/agents-api/sessions/outcomes) and [Claude Agent SDK loop](https://platform.claude.com/docs/en/agent-sdk/agent-loop) inform the per-attempt feedback, bounded revisions and explicit stop reasons. No agent SDK or shell tool is required for model proposals.

@@ -41,7 +41,9 @@ Each `check` prints one JSON object to stdout. Expected excerpts, in order:
 {"status":"proved","verified":true,"block":128,"items_per_lane":1,"witness":null}
 ```
 
-Also read `message`, `assumptions` and `proof_path`. `--proof FILE` exports only
+Also read `message`, `assumptions`, `proof_path` and [the eight `levels`](docs/report.md).
+Exit 0 means exact equivalence, not floating-point success. Report any `tested_fail`
+separately; do not describe model probes as runs on real hardware. `--proof FILE` exports only
 on proof and never overwrites an existing file. Use a fresh path per attempt.
 
 ## Propose → check → repair → replay

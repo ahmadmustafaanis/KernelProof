@@ -1,6 +1,6 @@
 [project]
 name = "kernelproof"
-version = "0.5.0"
+version = "0.6.0"
 description = "Check mathematical equivalence of PyTorch, Triton and CUDA C++ fragments with Lean 4"
 requires-python = ">=3.11"
 readme = "README.md"

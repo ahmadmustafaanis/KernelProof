@@ -58,6 +58,9 @@ def neg(X, Out, N, BLOCK: tl.constexpr):
     def test_recorded_rms_outputs(self):
         r = rms_capture()
         self.assertEqual(r.status, 'disproved')
+        self.assertEqual(r.levels['L2'].status, 'proved')
+        self.assertEqual(r.levels['L3'].status, 'proved')
+        self.assertIn('stagesSafe', r.layout_proof)
         self.assertEqual(r.levels['L5'].status, 'tested_fail')
         self.assertEqual(r.levels['L6'].status, 'tested_pass')
         self.assertEqual(r.levels['L7'].status, 'tested_fail')

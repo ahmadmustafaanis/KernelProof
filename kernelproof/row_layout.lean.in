@@ -1,0 +1,13 @@
+-- Ownership only. No assertion about the value being reduced or written.
+-- A scalar belongs to one program (and one publishing CUDA thread, where
+-- applicable); each vector position belongs to one active program/lane pair.
+theorem coverage (m n p : Nat) (hp : p < m) (shape : 0 < n ∧ n ≤ @B@) @WIDTH@ :
+    (∃ q t, q < m ∧ t < @B@ ∧ t = 0 ∧ q = p ∧
+      ∀ u v, u < m → v < @B@ → v = 0 → u = p → u = q ∧ v = t) ∧
+    (∀ j, j < n → ∃ q k, q < m ∧ k < @B@ ∧ (@STORE@) ∧ addr n q k = p*n+j ∧
+      ∀ u v, u < m → v < @B@ → (@OTHER@) → addr n u v = p*n+j → u = q ∧ v = k) := by
+  refine ⟨⟨p, 0, hp, by decide, rfl, rfl, fun _ _ _ _ e h => ⟨h, e⟩⟩, ?_⟩
+  intro j hj
+  refine ⟨p, j, hp, by omega, by omega, rfl, ?_⟩
+  intro u v _ hv ha e
+  exact unique n u p v j (by omega) hj e

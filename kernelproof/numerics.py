@@ -112,10 +112,11 @@ def findings(cases, evidence, dtype, atol, rtol):
             mismatch = m['bit_mismatches']
             bits = {k: m[k] for k in ('count', 'bit_mismatches', 'first_bit_mismatch', 'signed_zero_mismatches')}
             levels['L5'] = Level('Bitwise equivalence', tested(mismatch), evidence,
-                                 f'{mismatch}/{n} {dtype} encodings differ.',
+                                 f'{mismatch}/{n} ordinary {dtype} encodings differ.',
                                  dict(bits, dtype=dtype, example=example(m['first_bit_mismatch'])))
             levels['L6'] = Level('Numerical accuracy', tested(m['tolerance_failures']), evidence,
-                                 f"{m['tolerance_failures']}/{n} outside tolerance. Max abs={m['max_abs_error']}, "
+                                 f"{m['tolerance_failures']}/{n} ordinary values outside tolerance. Max abs={m['max_abs_error']}, "
+                                 f"max rel={m['max_rel_error']}, "
                                  f"max ULP={m['max_ulp']}, RMSE={m['rmse']}.",
                                  dict(m, **options, example=example(m['first_tolerance_failure'])))
         else:

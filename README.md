@@ -5,7 +5,7 @@ Verify **Triton and CUDA C++ kernels** against PyTorch reference code with **Lea
 - **`check`** takes two source strings and returns a verdict, with a replayable proof or a concrete counterexample when available.
 - **`generate`** asks a model for a kernel, sends it feedback from `check`, and returns code only after verification succeeds.
 
-[Quickstart](#quickstart) · [Coding agents](AGENTS.md) · [Verify a kernel](#verify-a-kernel) · [Generate a kernel](#generate-a-kernel) · [Supported kernels](#supported-kernels) · [Two one-character bugs](#two-one-character-bugs) · [Proof scope](#proof-scope)
+[Quickstart](#quickstart) · [Coding agents](AGENTS.md) · [Verify a kernel](#verify-a-kernel) · [Verification levels](#verification-levels) · [Generate a kernel](#generate-a-kernel) · [Supported kernels](#supported-kernels) · [Two one-character bugs](#two-one-character-bugs) · [Proof scope](#proof-scope)
 
 ## Quickstart
 
@@ -53,6 +53,25 @@ For [CUDA C++](docs/cuda.md), pass a `__global__` function as the second string 
 | `disproved` | An exact calculation found an input where the outputs differ. Inspect `result.witness`. |
 | `unsupported` | The source falls outside the accepted patterns. This does **not** establish a bug. |
 | `inconclusive` | No counterexample or accepted proof, for example because Lean timed out. |
+
+## Verification levels
+
+`print(result.summary())` shows eight levels. Use `result.levels['L6'].metrics` for the numerical details or run `python3 -m examples.hierarchy`.
+
+For the difference-of-squares example above, the exact identity holds but rounding matters:
+
+| Level | Result |
+|---|---|
+| L1 Shape and layout | Checked against the declared contract |
+| L2 Memory safety | Proved in Lean |
+| L3 Parallel correctness | Unique output ownership proved in Lean |
+| L4 Mathematical equivalence | Proved in Lean |
+| L5 Bitwise equivalence | 14 of 32 ordinary FP32 samples differed |
+| L6 Numerical accuracy | All 32 passed tolerance; max distance 53 ULP |
+| L7 Numerical stability | 1 of 8 stress cases failed tolerance |
+| L8 Determinism | Not checked without repeated outputs |
+
+L5–L7 above are **rounded CPU model tests**, not GPU measurements or IEEE proofs. Automatic probes cover polynomial pointwise kernels. For any backend you can [supply captured outputs and repeat trials](docs/report.md). The existing exact verdict, CLI exit code and `generate` acceptance rule are unchanged.
 
 ## Generate a kernel
 

@@ -133,12 +133,17 @@ def _reference(src, width, block, backend):
     return Parser(src, False)
 
 
-def layout_certificate(ref, summary):
-    """Independently check pointwise safety and ownership when values disagree."""
-    source = (ir.unrolled_certificate(ref, summary) if len(summary.outputs) > 1
-              else certificate(ref, summary.outputs[0].value, summary.block))
-    geometry, marker, _ = source.partition('open Lean.Grind')
-    if not marker:
+def layout_certificate(ref, summary, kernel, block, width):
+    """Check geometry on its own merits, never using the disputed value."""
+    if summary is not None:
+        source = (ir.unrolled_certificate(ref, summary) if len(summary.outputs) > 1
+                  else certificate(ref, summary.outputs[0].value, summary.block))
+        geometry, marker, _ = source.partition('open Lean.Grind')
+        if not marker:
+            return None
+    elif isinstance(kernel, ir.Row):
+        geometry = rows.layout(kernel, block, width)
+    else:
         return None
     partial = geometry + '#print axioms safety\n#print axioms coverage\n'
     try:
@@ -163,12 +168,12 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
     contract = cuda.CONTRACT if backend == 'cuda' else CONTRACT
     lowered = False
     summary = None
-    ref = None
+    ref = kernel = None
 
     def finish(status, message, *, witness=None, proof=None):
         partial = None
-        if status == 'disproved' and summary is not None:
-            partial = layout_certificate(ref, summary)
+        if status == 'disproved':
+            partial = layout_certificate(ref, summary, kernel, block, width)
         levels = static_levels(status, lowered, partial is not None)
         if captured is not None:
             levels.update(captured)
