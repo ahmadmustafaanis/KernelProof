@@ -91,13 +91,16 @@ class Parser:
         return result
 
     def lower(self):
-        self.assignments(self.body[:-1])
-        last = self.body[-1]
-        require(isinstance(last, a.Expr) and call(last.value, 'tl', 'store'), 'end with tl.store', last)
-        address = self.memory(last.value, False)
-        result = self.expr(last.value.args[1])
-        require(isinstance(result, Value) and result.tensor, 'expected tensor result', last)
-        self.program.store(*address, result)
+        for stmt in self.body:
+            if isinstance(stmt, a.Assign):
+                self.assignments([stmt])
+                continue
+            require(isinstance(stmt, a.Expr) and call(stmt.value, 'tl', 'store'),
+                    'only assignments and tl.store allowed', stmt)
+            address = self.memory(stmt.value, False)
+            result = self.expr(stmt.value.args[1])
+            require(isinstance(result, Value) and result.tensor, 'expected tensor result', stmt)
+            self.program.store(*address, result)
         return self.program
 
     def memory(self, node, load):

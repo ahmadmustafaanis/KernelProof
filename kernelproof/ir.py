@@ -1,6 +1,7 @@
 """Internal numeric and effect IR. Only the source front ends construct programs."""
 from dataclasses import dataclass, field
 import operator
+from pathlib import Path
 
 
 class Unsupported(ValueError):
@@ -93,12 +94,33 @@ class Program:
     inputs: int
     effects: list[Read | Write] = field(default_factory=list)
 
+    # Include dead computations so discarded address arithmetic cannot wrap.
+    intermediates: list[Index] = field(default_factory=list)
+
     def index(self, op, x, y):
-        if op == '*' and (x, y) in ((PID, BLOCK), (BLOCK, PID)):
-            return BASE
-        if op == '+' and (x, y) in ((BASE, LANE), (LANE, BASE)):
-            return FLAT
-        raise Unsupported('expected a block base plus lane index')
+        def affine(v):
+            if isinstance(v, Value) and v.op == 'int':
+                return Index(bias=v.left)
+            require(isinstance(v, Index), 'data-dependent indexing is not supported')
+            return v
+
+        x, y = affine(x), affine(y)
+        if op == '+':
+            result = Index(x.tile+y.tile, x.lane+y.lane, x.block+y.block, x.bias+y.bias, x.pid+y.pid)
+        elif op == '*':
+            # Products are linear for a fixed block size: p * BLOCK is a
+            # distinguished term, not interchangeable with p * literal.
+            if x.tile or x.lane or x.pid:
+                x, y = y, x
+            require(not (x.tile or x.lane or x.pid) and (not x.block or not (y.tile or y.lane or y.block)),
+                    'nonlinear index product')
+            result = Index(x.bias*y.tile + x.block*y.pid, x.bias*y.lane,
+                           x.block*y.bias + x.bias*y.block, x.bias*y.bias, x.bias*y.pid)
+        else:
+            raise Unsupported('indices support only addition and nonnegative scaling')
+        require(result.at(1, 1, 1) < 2**31, 'oversized affine coefficient')
+        self.intermediates.append(result)
+        return result
 
     def load(self, buffer, address, guard):
         result = Value('load', len(self.effects))
@@ -114,6 +136,15 @@ class Summary:
     block: int
     reads: tuple[Read, ...]
     outputs: tuple[Write, ...]
+    stride: int
+
+    @property
+    def limit(self):
+        return length_bound(self.block, len(self.outputs))
+
+
+def length_bound(block, count):
+    return 2147482624 if count == 1 else 2**31 - block*count
 
 
 def resolve(expr, reads, address):
@@ -130,18 +161,57 @@ def resolve(expr, reads, address):
     return binary(expr.op, resolve(expr.left, reads, address), resolve(expr.right, reads, address), None)
 
 
-def execute(program, block):
-    """Interpret all effects, not just the backward slice of the returned expression."""
+def execute(program, block, count=1):
+    """Interpret all effects, including unused reads, and infer the lane layout."""
+    require(type(count) is int and 1 <= count <= 4, 'items_per_lane must be 1..4')
     reads, outputs = {}, []
+    last_pid = (length_bound(block, count)-1) // (block*count)
+    # All coefficients are nonnegative, so evaluating at the upper corner
+    # proves a conservative bound on every intermediate in the admitted grid.
+    for index in program.intermediates:
+        require(index.at(last_pid, block-1, block) < 2**31, 'index intermediate may overflow')
+
+    def normalize(address):
+        require(isinstance(address, Index) and address.tile == count and not address.pid,
+                f'expected a program stride of {count} * BLOCK')
+        return Index(count, address.lane, bias=address.at(0, 0, block))
+
     for ident, op in enumerate(program.effects):
-        require(op.address == FLAT, 'expected a canonical flat address')
-        require(op.guard == Guard(op.address), 'every access must be guarded by its own index < N')
+        address = normalize(op.address)
+        require(isinstance(op.guard, Guard) and normalize(op.guard.address) == address,
+                'every access must be guarded by its own index < N')
+        guard = Guard(address)
         if isinstance(op, Read):
             require(0 <= op.buffer < program.inputs, 'loads require an input buffer')
-            reads[ident] = op
+            reads[ident] = Read(op.buffer, address, guard)
         else:
             require(isinstance(op, Write) and op.buffer == program.inputs, 'store only to the output')
-            value = resolve(op.value, reads, op.address)
-            outputs.append(Write(op.buffer, op.address, op.guard, value))
-    require(len(outputs) == 1, 'expected exactly one output per lane')
-    return Summary(block, tuple(reads.values()), tuple(outputs))
+            value = resolve(op.value, reads, address)
+            outputs.append(Write(op.buffer, address, guard, value))
+    require(len(outputs) == count, f'expected {count} independently guarded output(s) per lane')
+    outputs.sort(key=lambda out: out.address.bias)
+    stride = outputs[0].address.lane
+    require(1 <= stride <= count and count % stride == 0, 'unsupported lane stride')
+    # Within each group of stride*block cells the slots cover the residues
+    # modulo stride. Lean independently checks coverage for the emitted addresses.
+    expected = [Index(count, stride, bias=(j//stride)*stride*block + j%stride) for j in range(count)]
+    require([o.address for o in outputs] == expected, 'overlapping or missing output addresses')
+    require(all(r.address in expected for r in reads.values()), 'read outside the proved tile layout')
+    return Summary(block, tuple(reads.values()), tuple(outputs), stride)
+
+
+def unrolled_certificate(ref, summary):
+    """Emit actual affine address and value clauses, ordered by store offset."""
+    def select(branches):
+        return ''.join(f'if j = {j} then {v} else\n  ' for j, v in enumerate(branches[:-1])) + branches[-1]
+
+    b, s, outputs = summary.block, summary.stride, summary.outputs
+    n = len(outputs)
+    addresses = [f'p * {out.address.tile*b} + l * {out.address.lane} + {out.address.bias}' for out in outputs]
+    values = [out.value.lean('(addr p l j)') for out in outputs]
+    source = Path(__file__).with_name('unrolled.lean.in').read_text(encoding='utf8')
+    args = dict(B=b, S=s, GROUP=b*s, K=n, TILE=n*b, LAST=n*b-1, LIMIT=summary.limit,
+                ADDR=select(addresses), SPEC=ref.lean('i'), STORE=select(values))
+    for key, value in args.items():
+        source = source.replace('@' + key + '@', str(value))
+    return source

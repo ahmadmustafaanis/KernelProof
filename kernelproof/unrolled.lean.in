@@ -1,0 +1,64 @@
+import Std
+set_option autoImplicit false
+set_option warningAsError true
+set_option linter.unusedSectionVars false
+
+-- p = program/block, l = lane/thread, j = store ordered by offset.
+def launched (n p l j : Nat) := p < (n + @LAST@) / @TILE@ ∧ l < @B@ ∧ j < @K@
+def addr (p l j : Nat) : Nat :=
+  @ADDR@
+def active (n p l j : Nat) := addr p l j < n
+
+theorem layout (p l j : Nat) (h : j < @K@) :
+    addr p l j = p*@TILE@ + (j/@S@)*@GROUP@ + l*@S@ + j%@S@ := by
+  unfold addr
+  repeat' split
+  all_goals omega
+
+theorem safety (n p l j : Nat) (run : launched n p l j) (bound : n ≤ @LIMIT@) :
+    addr p l j < 2147483648 ∧ (active n p l j → addr p l j < n) := by
+  unfold active
+  rw [layout p l j run.2.2]
+  unfold launched at run
+  omega
+
+theorem coverage (n i : Nat) (hi : i < n) :
+    ∃ p l j, launched n p l j ∧ active n p l j ∧ addr p l j = i ∧
+      ∀ q k u, launched n q k u → active n q k u → addr q k u = i → q = p ∧ k = l ∧ u = j := by
+  let p := i / @TILE@
+  let l := (i / @S@) % @B@
+  let j := (i % @TILE@) / @GROUP@ * @S@ + i % @S@
+  have run : launched n p l j := by
+    unfold launched p l j
+    exact ⟨by omega, by omega, by omega⟩
+  have e : addr p l j = i := by
+    rw [layout p l j run.2.2]
+    unfold p l j
+    omega
+  refine ⟨p, l, j, run, by unfold active; omega, e, ?_⟩
+  intro q k u h _ eq
+  rw [layout q k u h.2.2] at eq
+  unfold launched at h
+  unfold p l j
+  exact ⟨by omega, by omega, by omega⟩
+
+open Lean.Grind
+variable {R : Type} [CommRing R]
+def spec (xs : Nat → Nat → R) (i : Nat) : R := @SPEC@
+def storeValue (xs : Nat → Nat → R) (p l j : Nat) : R :=
+  @STORE@
+
+theorem agreement (xs : Nat → Nat → R) (p l j : Nat) :
+    storeValue xs p l j = spec xs (addr p l j) := by
+  unfold storeValue spec
+  repeat' split
+  all_goals grind
+
+theorem correct (xs : Nat → Nat → R) (n i : Nat) (hi : i < n) :
+    ∃ p l j, launched n p l j ∧ active n p l j ∧ addr p l j = i ∧
+      storeValue xs p l j = spec xs i ∧
+      ∀ q k u, launched n q k u → active n q k u → addr q k u = i → q = p ∧ k = l ∧ u = j := by
+  obtain ⟨p, l, j, run, a, e, one⟩ := coverage n i hi
+  exact ⟨p, l, j, run, a, e, (agreement xs p l j).trans (congrArg (spec xs) e), one⟩
+#print axioms safety
+#print axioms correct

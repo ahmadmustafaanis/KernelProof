@@ -11,6 +11,8 @@ This guide covers the basic pointwise and single-tile row backends. For other la
 
 ## Pointwise arithmetic
 
+For 2–4 independently guarded outputs per lane, see [unrolled pointwise layouts](ir.md#try-unrolling). The following describes the default one-output launch.
+
 Use 1–8 equal-length 1-D tensors, `1 <= N <= 2147482624`. The assumed launch is `kernel[(triton.cdiv(N, BLOCK),)](*inputs, out, N, BLOCK=BLOCK)`.
 
 The reference returns a tensor expression using `+`, `-`, `*`, unary minus and integer literals 0–32767. Positional `torch.add`, `torch.sub` and `torch.mul` are allowed with a tensor first argument. No broadcasting except scalar arithmetic. The [difference-of-squares example](usage.md#check-a-triton-kernel) shows a nontrivial rewrite.

@@ -229,30 +229,10 @@ class Pointwise(Kernel):
                     'use int or unsigned for index temporaries')
         self.bind(var, val)
 
-    def lower(self):
-        idx = next((i for i, s in enumerate(self.body) if s['kind'] == 'IfStmt'), None)
-        require(idx is not None, 'guard loads and stores with if (i < n) or if (i >= n) return;')
-        for stmt in self.body[:idx]:
-            self.local(stmt)
-        cond, branch = children(self.body[idx], 2)
-        cond = strip(cond)
-        require(cond.get('kind') == 'BinaryOperator', 'expected a simple index comparison')
-        x, y = map(self.expr, children(cond, 2))
-        guard = (x, cond.get('opcode'), y)
-        index = y if x == 'n' else x
-        require(isinstance(index, ir.Index), 'expected a lane index')
-        then = statements(branch)
-        tail = self.body[idx+1:]
-        if guard in ((index, '<', 'n'), ('n', '>', index)):
-            require(not tail, 'no statements after guarded body')
-            live = then
-        else:
-            require(guard in ((index, '>=', 'n'), ('n', '<=', index)) and len(then) == 1
-                    and then[0]['kind'] == 'ReturnStmt' and not children(then[0]),
-                    'guard must select exactly i < n')
-            live = tail
+    def guarded_store(self, index, live):
+        require(live, 'missing guarded output store')
         self.guard = ir.Guard(index)
-        require(live, 'missing output store')
+        outer, names = self.env.copy(), self.names.copy()
         for stmt in live[:-1]:
             self.local(stmt)
         lhs, rhs = operator(live[-1], '=')
@@ -260,6 +240,31 @@ class Pointwise(Kernel):
         value = self.expr(rhs)
         require(isinstance(value, Value), 'expected output arithmetic')
         self.program.store(*address, value)
+        self.guard = None
+        self.env, self.names = outer, names
+
+    def lower(self):
+        for pos, stmt in enumerate(self.body):
+            if stmt['kind'] == 'DeclStmt':
+                self.local(stmt)
+                continue
+            require(stmt['kind'] == 'IfStmt', 'guard each CUDA store with if (i < n)')
+            cond, branch = children(stmt, 2)
+            cond = strip(cond)
+            require(cond.get('kind') == 'BinaryOperator', 'expected a simple index comparison')
+            x, y = map(self.expr, children(cond, 2))
+            guard = (x, cond.get('opcode'), y)
+            index = y if x == 'n' else x
+            require(isinstance(index, ir.Index), 'expected a lane index')
+            then = statements(branch)
+            if guard in ((index, '<', 'n'), ('n', '>', index)):
+                self.guarded_store(index, then)
+            else:
+                require(guard in ((index, '>=', 'n'), ('n', '<=', index)) and len(then) == 1
+                        and then[0]['kind'] == 'ReturnStmt' and not children(then[0]),
+                        'guard must select exactly i < n')
+                self.guarded_store(index, self.body[pos+1:])
+                break
         return self.program
 
 

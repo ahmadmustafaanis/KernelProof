@@ -114,6 +114,8 @@ class Lanes(Parser):
                 require(channel not in writes, 'two stores to same channel', stmt)
                 writes[channel] = self.expr(stmt.value.args[1])
             require(len(writes) == count, 'missing store')
+            require(all(index in (ir.BASE, ir.FLAT) for index in self.program.intermediates),
+                    'gate and rotation kernels require canonical indexing')
             values = tuple(writes[i] for i in range(count))
         elif self.rope:
             self.assignments(self.body[:-1])

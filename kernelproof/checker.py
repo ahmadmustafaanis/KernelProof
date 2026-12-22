@@ -28,6 +28,7 @@ class Result:
     witness: dict | None = None
     proof: str | None = field(default=None, repr=False)
     assumptions: str = CONTRACT
+    items_per_lane: int = 1
 
     @property
     def verified(self):
@@ -37,8 +38,8 @@ class Result:
         raise TypeError('use .verified or .status explicitly')
 
 
-def counterexample(ref, kernel, names):
-    # A difference at element zero of a singleton input refutes universality.
+def counterexample(ref, kernel, names, index=0):
+    # For a later store choose the first length at which its lane zero is live.
     k = len(names)
     rng = random.Random(42)
     points = itertools.chain([(v,) * k for v in (0, 1, -1, 2)],
@@ -47,6 +48,9 @@ def counterexample(ref, kernel, names):
     for xs in points:
         expected, actual = ref.evaluate(xs), kernel.evaluate(xs)
         if expected != actual:
+            if index:
+                return dict(N=index+1, index=index, constant_inputs=dict(zip(names, xs)),
+                            expected=expected, actual=actual)
             return dict(N=1, index=0, inputs={n: [v] for n, v in zip(names, xs)},
                         expected=expected, actual=actual)
     return None
@@ -88,7 +92,14 @@ class Special:
         return self.ref
 
 
-def parse_reference(src, width, block, backend='triton'):
+def parse_reference(src, width, block, backend='triton', items_per_lane=1):
+    require(type(items_per_lane) is int and 1 <= items_per_lane <= 4, 'items_per_lane must be 1..4')
+    parsed = _reference(src, width, block, backend)
+    require(items_per_lane == 1 or type(parsed) is Parser, 'unrolling supports polynomial pointwise kernels only')
+    return parsed
+
+
+def _reference(src, width, block, backend):
     require(backend in ('triton', 'cuda'), 'backend must be triton or cuda')
     require(type(block) is int and block in BLOCKS, f'block must be one of {BLOCKS}')
     require(type(src) is str and src.isascii() and len(src) <= 12000, 'expected ASCII source up to 12000 characters')
@@ -116,11 +127,16 @@ def parse_reference(src, width, block, backend='triton'):
 
 
 def check(torch_code: str, kernel_code: str, *, block: int = 128,
-          width: int | None = None, backend: str = 'triton') -> Result:
+          width: int | None = None, backend: str = 'triton', items_per_lane: int = 1) -> Result:
     """Compare source strings. For row operations width=None means all N in 1..block."""
     contract = cuda.CONTRACT if backend == 'cuda' else CONTRACT
     try:
-        r = parse_reference(torch_code, width, block, backend)
+        r = parse_reference(torch_code, width, block, backend, items_per_lane)
+        if items_per_lane > 1:
+            tile = block * items_per_lane
+            contract = (f'Exact arithmetic, not IEEE. Contiguous disjoint 1-D inputs then fresh output, '
+                        f'1 <= N <= {ir.length_bound(block, items_per_lane)}. {backend}: '
+                        f'{items_per_lane} outputs/lane, {block} lanes, 1-D grid ceil(N/{tile}).')
         if isinstance(r, Special):
             contract = r.backend.contract(r.ref, block)
             require(type(kernel_code) is str and kernel_code.isascii() and len(kernel_code) <= 12000,
@@ -129,7 +145,7 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
                 witness = r.backend.witness(r.ref, kernel_code)
                 if witness is not None:
                     return Result('disproved', 'Output differs under exact arithmetic', block,
-                                  witness, assumptions=contract)
+                                  witness, assumptions=contract, items_per_lane=items_per_lane)
             proof = r.backend.certificate(r.ref, kernel_code, block)
         else:
             is_row = isinstance(r, rows.RowParser)
@@ -156,25 +172,29 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
                 require(ref.rms == kernel.rms, 'wrong output shape; expected ' + ('[M,N]' if ref.rms else '[M]'))
                 witness = rows.witness(ref, kernel, r.inputs, block, width)
             else:
-                summary = ir.execute(kernel, block)
-                kernel = summary.outputs[0].value
-                witness = counterexample(ref, kernel, r.inputs)
+                summary = ir.execute(kernel, block, items_per_lane)
+                for store in summary.outputs:
+                    witness = counterexample(ref, store.value, r.inputs, store.address.bias)
+                    if witness is not None:
+                        break
             if witness is not None:
                 return Result('disproved', 'Output differs under exact arithmetic', block,
-                              witness, assumptions=contract)
+                              witness, assumptions=contract, items_per_lane=items_per_lane)
             if is_row:
                 builder = cuda_tree if backend == 'cuda' else rows
                 proof = builder.certificate(ref, kernel, block, width)
+            elif items_per_lane > 1:
+                proof = ir.unrolled_certificate(ref, summary)
             else:
-                proof = certificate(ref, kernel, block)
+                proof = certificate(ref, summary.outputs[0].value, block)
                 if backend == 'cuda':
                     proof = proof.replace('A lane performs', 'A CUDA thread performs')
         error = prove(proof)
     except (SyntaxError, RecursionError, ValueError, OverflowError) as exc:
-        return Result('unsupported', str(exc)[:500], block, assumptions=contract)
+        return Result('unsupported', str(exc)[:500], block, assumptions=contract, items_per_lane=items_per_lane)
     except (OSError, subprocess.SubprocessError) as exc:
         error = f'Verification backend unavailable: {exc}'
     if error:
-        return Result('inconclusive', error, block, assumptions=contract)
+        return Result('inconclusive', error, block, assumptions=contract, items_per_lane=items_per_lane)
     return Result('proved', 'Lean verified safety, unique coverage and all stored values',
-                  block, proof=proof, assumptions=contract)
+                  block, proof=proof, assumptions=contract, items_per_lane=items_per_lane)
