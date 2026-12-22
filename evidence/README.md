@@ -21,6 +21,17 @@ Hardware/software: one NVIDIA RTX A6000, PyTorch 2.4.1+cu124, Triton 3.0.0. Both
 
 `examples/advanced.py` passes the reference and candidate source to `check`; all seven current fixture pairs pass under their respective contracts. Each proof applies to a restricted family, not all implementations of the named operation. The distributed coverage fixture includes the multi-function collective implementation, not just its local kernel. For this row the numerical runner exercises the merge algorithm but not the collective wrappers.
 
+## One-character FlashAttention negative control
+
+Run `python examples/flash_tail_bug.py` on CUDA. This separate, fixed test changes the score mask from `j < N` to `j <= N`, leaving the actual key and value load masks unchanged. The original gets `proved`; the mutated kernel gets `unsupported` at the source recognizer, not a Lean disproof. The GPU comparison supplies the counterexample. With Q and K zero and V one, the extra lane contributes one to the denominator and zero to the numerator.
+
+RTX A6000, PyTorch 2.4.1+cu124, Triton 3.0.0, FP32, one query, head dimension and tile size 32:
+
+| Keys | PyTorch | Correct Triton | Buggy Triton | Buggy vs reference |
+|---|---:|---:|---:|---|
+| 32 | 1.00000000 | 1.00000000 | 1.00000000 | passes |
+| 33 | 1.00000000 | 0.99999994 | 0.97058827 | fails, as expected (33/34) |
+
 ## Reproduce
 
 From the project directory, without a GPU:

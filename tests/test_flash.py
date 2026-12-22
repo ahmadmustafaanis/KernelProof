@@ -2,6 +2,7 @@
 import unittest
 
 from examples.advanced import CASES
+from examples.sources import read_functions
 from kernelproof import checker, flash
 from kernelproof.frontend import Unsupported
 
@@ -48,6 +49,16 @@ class FlashTests(unittest.TestCase):
                         flash.parse_reference(changed)
                     else:
                         flash.certificate(flash.parse_reference(reference), changed, 128)
+
+    def test_one_extra_key_in_partial_tile(self):
+        ref, good = LOCAL
+        bad = read_functions('flash_tail_bug.py')['flash_kernel']
+        self.assertNotEqual(good, bad)
+        self.assertEqual(bad, good.replace('j[None, :] < N', 'j[None, :] <= N', 1))
+        self.assertTrue(checker.check(ref, good, block=32).verified)
+        result = checker.check(ref, bad, block=32)
+        self.assertIn(result.status, ('unsupported', 'disproved'))
+        self.assertIsNone(result.proof)
 
     def test_wrong_local_semantics(self):
         self._reject(LOCAL, [
