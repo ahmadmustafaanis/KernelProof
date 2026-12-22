@@ -1,7 +1,7 @@
 -- Ownership only. No assertion about the value being reduced or written.
 -- A scalar belongs to one program (and one publishing CUDA thread, where
 -- applicable); each vector position belongs to one active program/lane pair.
-theorem coverage (m n p : Nat) (hp : p < m) (shape : 0 < n ∧ n ≤ @B@) @WIDTH@ :
+theorem coverage (m n p : Nat) (hp : p < m) (_shape : 0 < n ∧ n ≤ @B@) @WIDTH@ :
     (∃ q t, q < m ∧ t < @B@ ∧ t = 0 ∧ q = p ∧
       ∀ u v, u < m → v < @B@ → v = 0 → u = p → u = q ∧ v = t) ∧
     (∀ j, j < n → ∃ q k, q < m ∧ k < @B@ ∧ (@STORE@) ∧ addr n q k = p*n+j ∧

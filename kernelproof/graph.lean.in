@@ -1,0 +1,46 @@
+-- Ordered field: the embedding of a positive logical width is nonzero.
+variable [LE R] [LT R] [Std.IsLinearOrder R] [Std.LawfulOrderLT R] [OrderedRing R]
+variable [DecidableLT R]
+set_option maxHeartbeats 800000
+-- A uniform simp set covers the operators in any generated graph.
+set_option linter.unusedSimpArgs false
+
+def count : Nat → R
+  | 0 => 0
+  | k+1 => count k + 1
+
+theorem countPositive (n : Nat) (hn : 0 < n) : 0 < (count n : R) := by
+  induction n with
+  | zero => omega
+  | succ n ih =>
+    rw [count]
+    by_cases e : n = 0
+    · subst n; rw [count]; grind
+    have := ih (by omega)
+    grind
+
+def positivePart (x : R) : R := if x < 0 then 0 else x
+def magnitude (x : R) : R := if x < 0 then -x else x
+
+theorem positiveZero : positivePart (0 : R) = 0 := by unfold positivePart; split <;> rfl
+theorem magnitudeZero : magnitude (0 : R) = 0 := by unfold magnitude; split <;> grind
+
+-- Every fold is generated from a source expression. For the tiled backend
+-- only in-range elements of scratch matter; padding must be proved neutral.
+theorem tileCongr (f g : Nat → R) (b : Nat) (h : ∀ j, j < b → f j = g j) :
+    tileSum f b = tileSum g b := by
+  @CONGR@
+
+@GRAPH@
+
+theorem agreement (xs : Nat → Nat → R) (n p j : Nat) (_hj : j < n)
+    (shape : 0 < n ∧ n ≤ @B@) @WIDTH@ :
+    stored xs n p j = spec xs n p j := by
+  have nz : (count n : R) ≠ 0 := by have := countPositive (R := R) n shape.1; grind
+  have inv := Field.mul_inv_cancel nz
+  unfold stored spec
+  simp only [addr, ite_eq_left _hj@NORMALIZE@] <;> grind
+
+@CORRECT@
+#print axioms safety
+#print axioms correct
