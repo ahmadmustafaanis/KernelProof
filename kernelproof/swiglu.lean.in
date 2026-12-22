@@ -1,0 +1,18 @@
+open Lean.Grind
+variable {R : Type} [Field R]
+-- The exponential is shared, not a postulated SwiGLU operator.
+def spec (_exp : R → R) (xs : Nat → Nat → R) (i : Nat) : R := @SPEC@
+def storeValue (_exp : R → R) (xs : Nat → Nat → R) (p l : Nat) : R := @STORE@
+theorem agreement (ex : R → R) (xs : Nat → Nat → R) (p l : Nat) :
+    storeValue ex xs p l = spec ex xs (addr p l) := by
+  unfold storeValue spec
+  grind
+
+theorem correct (ex : R → R) (xs : Nat → Nat → R) (n i : Nat) (hi : i < n) :
+    ∃ p l, launched n p l ∧ active n p l ∧ addr p l = i ∧
+      storeValue ex xs p l = spec ex xs i ∧
+      ∀ q k, launched n q k → active n q k → addr q k = i → q = p ∧ k = l := by
+  obtain ⟨p, l, h, a, e, u⟩ := coverage n i hi
+  exact ⟨p, l, h, a, e, (agreement ex xs p l).trans (congrArg (spec ex xs) e), u⟩
+#print axioms safety
+#print axioms correct

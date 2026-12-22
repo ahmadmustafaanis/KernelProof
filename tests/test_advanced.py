@@ -1,4 +1,4 @@
-"""CPU-only coverage checks, not numerical or formal equivalence claims."""
+"""Integration checks against the GPU fixture sources without importing CUDA."""
 import ast
 import unittest
 
@@ -7,7 +7,8 @@ from kernelproof import check
 
 
 class AdvancedCoverage(unittest.TestCase):
-    def test_unsupported(self):
+    def test_matrix(self):
+        supported = {"RoPE", "SwiGLU"}
         self.assertEqual(len(CASES), 7)
         for name, (reference, kernel) in CASES.items():
             with self.subTest(name=name):
@@ -18,9 +19,10 @@ class AdvancedCoverage(unittest.TestCase):
                 self.assertTrue(kernel.startswith('@triton.jit\n'))
                 self.assertIn('tl.store(', kernel)
                 result = check(reference, kernel)
-                self.assertEqual(result.status, 'unsupported', result.message)
-                self.assertFalse(result.verified)
-                self.assertIsNone(result.proof)
+                expected = 'proved' if name in supported else 'unsupported'
+                self.assertEqual(result.status, expected, result.message)
+                self.assertEqual(result.verified, name in supported)
+                self.assertEqual(result.proof is not None, name in supported)
 
     def test_distributed_includes_host_and_local_kernel(self):
         reference, kernel = CASES['Distributed attention']

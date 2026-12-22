@@ -6,7 +6,7 @@ from typing import Callable
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .checker import BLOCKS, Result, check, parse_reference
+from .checker import BLOCKS, Result, Special, check, parse_reference
 from .rows import RowParser
 
 SYSTEM = '''Produce only a single Triton function as raw Python, no markdown, imports or launcher.
@@ -101,7 +101,10 @@ def generate(torch_code: str, *, provider: Callable[[list[dict]], str],
         reference.parse()
     except (SyntaxError, ValueError, RecursionError, OverflowError) as exc:
         return Generation(f'unsupported reference: {str(exc)[:500]}', ())
-    messages = [dict(role='system', content=ROWS if isinstance(reference, RowParser) else SYSTEM),
+    instruction = ROWS if isinstance(reference, RowParser) else SYSTEM
+    if isinstance(reference, Special):
+        instruction = reference.backend.prompt(reference.ref, block)
+    messages = [dict(role='system', content=instruction),
                 dict(role='user', content=json.dumps(dict(reference=torch_code, block=block, width=width)))]
     trace = []
     for _ in range(max_attempts):

@@ -1,0 +1,41 @@
+-- A program/lane selects a pair. Each of its two stores selects one side.
+def slot (p l t : Nat) := 2 * addr p l + t
+
+theorem safety (n p l t : Nat) (h : launched n p l) (bound : n ≤ 1073740800) (ht : t < 2) :
+    addr p l < 2147483648 ∧ slot p l t < 2147483648 ∧
+      (active n p l → addr p l < n ∧ slot p l t < 2*n) := by
+  unfold launched at h
+  unfold slot active addr
+  omega
+
+open Lean.Grind
+variable {R : Type} [CommRing R]
+-- Equivalent to slicing even/odd lanes along the even final dimension.
+def channels (x c s : Nat → R) (d i : Nat) : R :=
+  if d = 0 then x (2*i) else if d = 1 then x (2*i+1) else if d = 2 then c i else s i
+
+def stacked (xs : Nat → Nat → R) (i t : Nat) : R :=
+  if t = 0 then @EVEN@ else @ODD@
+def storeValue (xs : Nat → Nat → R) (p l t : Nat) : R :=
+  if t = 0 then @FIRST@ else @SECOND@
+
+theorem agreement (xs : Nat → Nat → R) (p l t : Nat) :
+    storeValue xs p l t = stacked xs (addr p l) t := by
+  unfold stacked storeValue
+  split <;> grind
+
+theorem correct (x c s : Nat → R) (n i : Nat) (hi : i < 2*n) :
+    ∃ p l t, launched n p l ∧ active n p l ∧ t < 2 ∧ slot p l t = i ∧
+      storeValue (channels x c s) p l t = stacked (channels x c s) (i/2) (i%2) ∧
+      ∀ q k u, launched n q k → active n q k → u < 2 → slot q k u = i →
+        q = p ∧ k = l ∧ u = t := by
+  refine ⟨(i/2)/@BLOCK@, (i/2)%@BLOCK@, i%2, ?_⟩
+  rw [agreement]
+  unfold launched active slot addr
+  refine ⟨⟨by omega, by omega⟩, by omega, by omega, by omega, ?_, ?_⟩
+  · congr 1
+    omega
+  · intro q k u launch _ side eq
+    exact ⟨by omega, by omega, by omega⟩
+#print axioms safety
+#print axioms correct

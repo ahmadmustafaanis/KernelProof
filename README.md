@@ -2,7 +2,7 @@
 
 Check whether two **source strings** describe the same pointwise or row-wise mathematical function, or ask a model to propose and repair a Triton kernel until Lean verifies it. Local, CPU-only verification, no runtime Python dependencies. This is a small verifier for a specified fragment, not a verifier for arbitrary Python or compiled GPU code.
 
-**v0.2:** row sums, means, sums of squares and weighted RMSNorm now have Lean support. [Operation matrix and GPU evidence](evidence/README.md) distinguishes proved examples from numerical-only checks.
+Lean backends cover pointwise arithmetic, row reductions, RMSNorm and [RoPE and SwiGLU](docs/nonlinear.md). [Operation matrix and GPU evidence](evidence/README.md) distinguishes proved examples from numerical-only checks.
 
 ## Run from this directory
 
@@ -12,7 +12,7 @@ Use Python 3.11+ and Lean 4.37.1 on `PATH`. With [elan](https://github.com/leanp
 lean --version
 python3 -m examples.demo
 python3 -m examples.rows
-python3 -m examples.advanced  # unsupported coverage probes, not proofs
+python3 -m examples.advanced  # check the advanced operation matrix
 python3 -m examples.generation  # scripted repair + recorded Lor model proposal
 lean examples/Difference.lean   # standalone proof replay
 python3 -m unittest discover -s tests -v

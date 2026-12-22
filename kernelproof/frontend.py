@@ -14,7 +14,7 @@ def require(condition, message, node=None):
         raise Unsupported(f'line {line}: {message}' if line else message)
 
 
-def function(src, kernel):
+def function(src, kernel, length='N'):
     require(type(src) is str and src.isascii() and len(src) <= 12000,
             'expected ASCII source up to 12000 characters')
     tree = a.parse(src)
@@ -30,9 +30,9 @@ def function(src, kernel):
     require(len(set(names)) == len(names), 'duplicate parameter')
     if kernel:
         require([a.unparse(d) for d in f.decorator_list] == ['triton.jit'], 'use @triton.jit')
-        require(len(names) >= 4 and names[-2:] == ['N', 'BLOCK'] and args.args[-1].annotation
+        require(len(names) >= 4 and names[-2:] == [length, 'BLOCK'] and args.args[-1].annotation
                 and a.unparse(args.args[-1].annotation) == 'tl.constexpr',
-                'end signature with output_ptr, N, BLOCK: tl.constexpr')
+                f'end signature with output_ptr, {length}, BLOCK: tl.constexpr')
     else:
         require(not f.decorator_list, 'no reference decorators')
     require(not any(arg.annotation for arg in (args.args[:-1] if kernel else args.args)),
@@ -90,21 +90,25 @@ def zero(node):
 
 
 class Parser:
-    def __init__(self, src, kernel):
-        self.names, self.body = function(src, kernel)
+    def __init__(self, src, kernel, length='N'):
+        self.names, self.body = function(src, kernel, length)
+        self.length = length
         self.kernel = kernel
         self.inputs = self.names[:-3] if kernel else self.names
         require(1 <= len(self.inputs) <= 8, 'expected 1–8 tensor inputs')
         self.env = {} if kernel else {x: Value('input', i) for i, x in enumerate(self.inputs)}
 
-    def parse(self):
-        for stmt in self.body[:-1]:
+    def assignments(self, statements):
+        for stmt in statements:
             require(isinstance(stmt, a.Assign) and len(stmt.targets) == 1
                     and isinstance(stmt.targets[0], a.Name), 'expected a simple assignment', stmt)
             name = stmt.targets[0].id
             require(name not in RESERVED and name not in self.names and name not in self.env,
                     'no reassignment or shadowing', stmt)
             self.env[name] = self.expr(stmt.value)
+
+    def parse(self):
+        self.assignments(self.body[:-1])
         last = self.body[-1]
         if self.kernel:
             require(isinstance(last, a.Expr) and call(last.value, 'tl', 'store'),
@@ -163,8 +167,8 @@ class Parser:
                 return 'lane'
             if isinstance(n, a.Compare):
                 require(len(n.ops) == 1 and isinstance(n.ops[0], a.Lt)
-                        and named(n.comparators[0], 'N') and self.expr(n.left) == 'offset',
-                        'mask must be offsets < N (strict upper bound)', n)
+                        and named(n.comparators[0], self.length) and self.expr(n.left) == 'offset',
+                        f'mask must be offsets < {self.length} (strict upper bound)', n)
                 return 'mask'
             if call(n, 'tl', 'load'):
                 return Value('input', self.inputs.index(self.memory(n, True)))

@@ -1,5 +1,6 @@
 """Verification entry point and Lean backend."""
 from dataclasses import dataclass, field
+import ast
 import itertools
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import tempfile
 from typing import Literal
 
 from .frontend import Parser, require
-from . import rows
+from . import rows, nonlinear
 
 CONTRACT = ('Exact commutative-ring arithmetic, not IEEE floats. Equal contiguous 1-D '
             'tensors, 1 <= N <= 2147482624, disjoint buffers, inputs in positional '
@@ -72,8 +73,28 @@ def prove(source):
     return None
 
 
+# Routing is only a hint; every backend must validate both entire programs.
+ROUTES = {'stack': nonlinear, 'silu': nonlinear, 'sigmoid': nonlinear}
+
+
+@dataclass(frozen=True)
+class Special:
+    backend: object
+    ref: object
+
+    def parse(self):
+        return self.ref
+
+
 def parse_reference(src, width, block):
     require(type(block) is int and block in BLOCKS, f'block must be one of {BLOCKS}')
+    require(type(src) is str and src.isascii() and len(src) <= 12000, 'expected ASCII source up to 12000 characters')
+    tree = ast.parse(src)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ROUTES:
+            require(width is None, 'width only applies to reductions and RMSNorm')
+            backend = ROUTES[node.func.attr]
+            return Special(backend, backend.parse_reference(src))
     if rows.reduction_reference(src):
         require(width is None or (type(width) is int and 1 <= width <= block),
                 'width must be in 1..block')
@@ -88,26 +109,37 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
     contract = CONTRACT
     try:
         r = parse_reference(torch_code, width, block)
-        is_row = isinstance(r, rows.RowParser)
-        if is_row:
-            scope = f'N={width}' if width else '1 <= N <= BLOCK'
-            contract = ('Exact reals; rsqrt=1/sqrt, decimal epsilon, no IEEE semantics. '
-                        f'Contiguous X[M,N], optional W[N], {scope}, M >= 1, '
-                        'M*N + BLOCK <= 2^31. Disjoint buffers, inputs then fresh output, '
-                        'N, BLOCK; grid=(M,). Reductions return [M], RMSNorm [M,N].')
-        ref = r.parse()
-        k = rows.RowParser(kernel_code, True, width == block) if is_row else Parser(kernel_code, True)
-        require(len(r.inputs) == len(k.inputs), 'wrong number of input pointers')
-        kernel = k.parse()
-        if is_row:
-            require(ref.rms == kernel.rms, 'wrong output shape; expected ' + ('[M,N]' if ref.rms else '[M]'))
-            witness = rows.witness(ref, kernel, r.inputs, block, width)
+        if isinstance(r, Special):
+            contract = r.backend.contract(r.ref, block)
+            require(type(kernel_code) is str and kernel_code.isascii() and len(kernel_code) <= 12000,
+                    'expected ASCII kernel up to 12000 characters')
+            if hasattr(r.backend, 'witness'):
+                witness = r.backend.witness(r.ref, kernel_code)
+                if witness is not None:
+                    return Result('disproved', 'Output differs under exact arithmetic', block,
+                                  witness, assumptions=contract)
+            proof = r.backend.certificate(r.ref, kernel_code, block)
         else:
-            witness = counterexample(ref, kernel, r.inputs)
-        if witness is not None:
-            return Result('disproved', 'Output differs under exact arithmetic', block,
-                          witness, assumptions=contract)
-        proof = rows.certificate(ref, kernel, block, width) if is_row else certificate(ref, kernel, block)
+            is_row = isinstance(r, rows.RowParser)
+            if is_row:
+                scope = f'N={width}' if width else '1 <= N <= BLOCK'
+                contract = ('Exact reals; rsqrt=1/sqrt, decimal epsilon, no IEEE semantics. '
+                            f'Contiguous X[M,N], optional W[N], {scope}, M >= 1, '
+                            'M*N + BLOCK <= 2^31. Disjoint buffers, inputs then fresh output, '
+                            'N, BLOCK; grid=(M,). Reductions return [M], RMSNorm [M,N].')
+            ref = r.parse()
+            k = rows.RowParser(kernel_code, True, width == block) if is_row else Parser(kernel_code, True)
+            require(len(r.inputs) == len(k.inputs), 'wrong number of input pointers')
+            kernel = k.parse()
+            if is_row:
+                require(ref.rms == kernel.rms, 'wrong output shape; expected ' + ('[M,N]' if ref.rms else '[M]'))
+                witness = rows.witness(ref, kernel, r.inputs, block, width)
+            else:
+                witness = counterexample(ref, kernel, r.inputs)
+            if witness is not None:
+                return Result('disproved', 'Output differs under exact arithmetic', block,
+                              witness, assumptions=contract)
+            proof = rows.certificate(ref, kernel, block, width) if is_row else certificate(ref, kernel, block)
         error = prove(proof)
     except (SyntaxError, RecursionError, ValueError, OverflowError) as exc:
         return Result('unsupported', str(exc)[:500], block, assumptions=contract)
