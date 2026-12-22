@@ -1,0 +1,198 @@
+import Std
+set_option autoImplicit false
+set_option warningAsError true
+open Lean.Grind
+
+-- Same geometry for query programs and KV iterations, including masked lanes.
+def tiles (n : Nat) := (n+31)/32
+def idx (p l : Nat) := p*32+l
+def addr (p l d : Nat) := idx p l * 32 + d
+
+theorem safety (n p l d : Nat) (hp : p < tiles n) (hl : l < 32) (hd : d < 32)
+    (bound : (n+31)*32 ≤ 2147483648) :
+    addr p l d < 2147483648 ∧ idx p l < 2147483648 ∧
+    (addr p l d < n*32 ↔ idx p l < n) ∧
+    (∀ i, i < n*32 → ∃ a b c, a < tiles n ∧ b < 32 ∧ c < 32 ∧
+      idx a b < n ∧ addr a b c = i ∧
+      ∀ x y z, y < 32 → z < 32 → addr x y z = i → x = a ∧ y = b ∧ z = c) ∧
+    (∀ r, r < n → ∃ a b, a < tiles n ∧ b < 32 ∧ idx a b = r ∧
+      ∀ x y, y < 32 → idx x y = r → x = a ∧ y = b) := by
+  unfold tiles at *
+  unfold addr idx
+  refine ⟨by omega, by omega, by omega, ?_, ?_⟩
+  · intro i hi
+    exact ⟨i/1024, i/32%32, i%32, by omega, by omega, by omega, by omega,
+      by omega, by intros; omega⟩
+  · intro r hr
+    exact ⟨r/32, r%32, by omega, by omega, by omega, by intros; omega⟩
+
+variable {R : Type} [Field R]
+structure Ops (R : Type) [Field R] where
+  exp : R → R
+  nz : ∀ x, exp x ≠ 0
+  shift : ∀ x y, exp (x-y) * exp y = exp x
+  mx : R → R → R
+  invSqrt32 : R
+
+-- A row of the implicit score matrix, paired with the corresponding value.
+structure Item (R : Type) where
+  score : R
+  value : Nat → R
+
+def total {A : Type} (f : A → R) : List A → R
+  | [] => 0
+  | x :: xs => f x + total f xs
+
+theorem totalCat {A : Type} (f : A → R) (xs ys : List A) :
+    total f (xs ++ ys) = total f xs + total f ys := by
+  induction xs with
+  | nil => simp only [List.nil_append, total]; grind
+  | cons x xs ih => rw [List.cons_append, total, ih, total]; grind
+
+variable (o : Ops R)
+def item (q k v : Nat → R) (r j : Nat) : Item R :=
+  ⟨total (fun d => q (r*32+d) * k (j*32+d)) (List.range 32) * o.invSqrt32,
+   fun d => v (j*32+d)⟩
+
+def direct (f : Item R → R) (xs : List (Item R)) : R :=
+  total (fun x => o.exp x.score * f x) xs
+
+def segment (a : Nat → Item R) (n : Nat) := (List.range n).map a
+
+-- none denotes -∞. A masked key contributes -∞ to max and 0 to both sums.
+def larger : Option R → Option R → Option R
+  | none, x => x
+  | x, none => x
+  | some x, some y => some (o.mx x y)
+
+def laneMax (a : Nat → Item R) (n s : Nat) (j : Nat) :=
+  if s+j < n then some (a (s+j)).score else none
+
+def pivot (a : Nat → Item R) (n s : Nat) (old : Option R) :=
+  larger o old (((List.range 32).map (laneMax a n s)).foldr (larger o) none)
+
+theorem finitePivot (a : Nat → Item R) (n s : Nat) (old : Option R) (h : s < n) :
+    ∃ m, pivot o a n s old = some m := by
+  unfold pivot
+  rw [List.range_succ_eq_map, List.map_cons, List.foldr_cons]
+  have head : laneMax a n s 0 = some (a s).score := by simp [laneMax, h]
+  rw [head]
+  generalize List.foldr _ _ _ = t
+  cases old <;> cases t <;> simp [larger]
+
+def lane (a : Nat → Item R) (n s : Nat) (m : R) (f : Item R → R) (j : Nat) :=
+  if s+j < n then o.exp ((a (s+j)).score - m) * f (a (s+j)) else 0
+
+theorem extendTile (a : Nat → Item R) (n s : Nat) (m : R) (f : Item R → R) (b : Nat) :
+    direct o f (segment a (min s n)) + total (lane o a n s m f) (List.range b) * o.exp m =
+    direct o f (segment a (min (s+b) n)) := by
+  induction b with
+  | zero => simp only [List.range_zero, total, Nat.add_zero]; grind
+  | succ b ih =>
+    rw [List.range_succ, totalCat, total, total]
+    by_cases h : s+b < n
+    · rw [show min (s+b.succ) n = (min (s+b) n).succ by omega]
+      have eq : direct o f (segment a (min (s+b) n).succ) =
+          direct o f (segment a (min (s+b) n)) + o.exp (a (s+b)).score * f (a (s+b)) := by
+        unfold direct segment
+        rw [List.range_succ, List.map_append, totalCat, List.map_singleton, total, total,
+            Nat.min_eq_left (Nat.le_of_lt h)]
+        grind
+      rw [eq, ← ih, lane, ite_eq_left h]
+      have := o.shift (a (s+b)).score m
+      grind
+    · rw [show min (s+b.succ) n = min (s+b) n by omega, ← ih, lane, ite_eq_right h]
+      grind
+
+-- f=1 is the denominator, f=value[d] is numerator component d.
+structure State (R : Type) where
+  m : Option R
+  acc : (Item R → R) → R
+
+def step (a : Nat → Item R) (n s : Nat) (u : State R) : State R :=
+  let new := pivot o a n s u.m
+  let m := new.getD 0
+  let scale := u.m.elim 0 (fun x => o.exp (x-m))
+  ⟨new, fun f => u.acc f * scale + total (lane o a n s m f) (List.range 32)⟩
+
+def stream (a : Nat → Item R) (n : Nat) : Nat → State R
+  | 0 => ⟨none, fun _ => 0⟩
+  | p+1 => step o a n (p*32) (stream a n p)
+
+def scaled (u : State R) (f : Item R → R) (g : R) :=
+  u.acc f * u.m.elim 0 (fun m => o.exp (m-g))
+
+theorem invariant (a : Nat → Item R) (n p : Nat) (hp : p ≤ tiles n) (f : Item R → R) (g : R) :
+    scaled o (stream o a n p) f g * o.exp g = direct o f (segment a (min (p*32) n)) := by
+  induction p generalizing g with
+  | zero => simp [scaled, stream, direct, segment, total]; grind
+  | succ p ih =>
+    have hs : p*32 < n := by unfold tiles at hp; omega
+    obtain ⟨m, hm⟩ := finitePivot o a n (p*32) (stream o a n p).m hs
+    rw [Nat.succ_mul, ← extendTile o a n (p*32) m f 32, ← ih (by omega) m]
+    rw [stream]
+    unfold scaled step
+    simp only [hm, Option.getD_some, Option.elim_some]
+    have := o.shift m g
+    grind
+
+theorem finalStat (a : Nat → Item R) (n : Nat) (f : Item R → R) (g : R) :
+    scaled o (stream o a n (tiles n)) f g * o.exp g = direct o f (segment a n) := by
+  have h := invariant o a n (tiles n) (by omega) f g
+  rw [Nat.min_eq_right (by unfold tiles; omega)] at h
+  exact h
+
+def attention (xs : List (Item R)) (d : Nat) :=
+  direct o (fun x => x.value d) xs / direct o (fun _ => 1) xs
+
+theorem localCorrect (a : Nat → Item R) (n d : Nat) (hn : 0 < n) :
+    let u := stream o a n (tiles n)
+    u.acc (fun x => x.value d) / u.acc (fun _ => 1) = attention o (segment a n) d := by
+  have finite : ∃ m, (stream o a n (tiles n)).m = some m := by
+    generalize he : tiles n = p
+    unfold tiles at he
+    cases p with
+    | zero => omega
+    | succ p => exact finitePivot o a n (p*32) (stream o a n p).m (by omega)
+  obtain ⟨m, hm⟩ := finite
+  have eq (f : Item R → R) : (stream o a n (tiles n)).acc f * o.exp m = direct o f (segment a n) := by
+    have h := finalStat o a n f m
+    unfold scaled at h
+    rw [hm, Option.elim_some] at h
+    have := o.shift m m
+    grind
+  unfold attention
+  rw [← eq, ← eq]
+  have := o.nz m
+  grind
+
+-- Direct softmax followed by its matrix product with V.
+def sdpa (xs : List (Item R)) (d : Nat) :=
+  total (fun x => o.exp x.score / direct o (fun _ => 1) xs * x.value d) xs
+
+theorem weighted (xs : List (Item R)) (d : Nat) : attention o xs d = sdpa o xs d := by
+  suffices h : ∀ ys : List (Item R), ∀ z : R, direct o (fun x => x.value d) ys / z =
+      total (fun x => o.exp x.score / z * x.value d) ys from h xs _
+  intro ys z
+  unfold direct
+  induction ys with
+  | nil => rw [total, total]; grind
+  | cons x ys ih => rw [total, total, ← ih]; grind
+
+variable [LE R] [LT R] [Std.IsLinearOrder R] [Std.LawfulOrderLT R] [OrderedRing R]
+variable (positive : ∀ x, 0 < o.exp x)
+include positive in
+theorem massPositive (xs : List (Item R)) (h : xs ≠ []) :
+    0 < direct o (fun _ => 1) xs := by
+  unfold direct
+  induction xs with
+  | nil => contradiction
+  | cons x xs ih =>
+    rw [total, Semiring.mul_one]
+    have := positive x.score
+    by_cases e : xs = []
+    · subst xs; rw [total]; grind
+    have hp := ih e
+    grind
+
+include positive

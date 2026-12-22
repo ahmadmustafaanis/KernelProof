@@ -11,7 +11,7 @@ import tempfile
 from typing import Literal
 
 from .frontend import Parser, require
-from . import rows, nonlinear, layer, matmul, softmax
+from . import rows, nonlinear, layer, matmul, softmax, flash
 
 CONTRACT = ('Exact commutative-ring arithmetic, not IEEE floats. Equal contiguous 1-D '
             'tensors, 1 <= N <= 2147482624, disjoint buffers, inputs in positional '
@@ -75,7 +75,8 @@ def prove(source):
 
 # Routing is only a hint; every backend must validate both entire programs.
 ROUTES = {'stack': nonlinear, 'silu': nonlinear, 'sigmoid': nonlinear,
-          'layer_norm': layer, 'matmul': matmul, 'mm': matmul, 'softmax': softmax}
+          'layer_norm': layer, 'matmul': matmul, 'mm': matmul, 'softmax': softmax,
+          'scaled_dot_product_attention': flash}
 
 
 @dataclass(frozen=True)

@@ -2,7 +2,7 @@
 
 Check whether two **source strings** describe the same mathematical tensor operation, or ask a model to propose and repair a Triton kernel until Lean verifies it. Local, CPU-only verification, no runtime Python dependencies. This is a small verifier for a specified fragment, not a verifier for arbitrary Python or compiled GPU code.
 
-Lean backends cover pointwise arithmetic, row reductions, RMSNorm, [RoPE and SwiGLU](docs/nonlinear.md), [LayerNorm](docs/layer.md), [tiled matrix multiplication](docs/matmul.md) and [online softmax](docs/softmax.md). [Operation matrix and GPU evidence](evidence/README.md) distinguishes proved examples from numerical-only checks.
+Lean backends cover pointwise arithmetic, row reductions, RMSNorm, [RoPE and SwiGLU](docs/nonlinear.md), [LayerNorm](docs/layer.md), [tiled matrix multiplication](docs/matmul.md), [online softmax](docs/softmax.md) and [streaming attention and KV-shard merge](docs/flash.md). See the [operation matrix and GPU evidence](evidence/README.md) for the exact proof and execution scopes.
 
 ## Run from this directory
 
@@ -55,6 +55,26 @@ print(bad.witness)  # x=[1], y=[1], expected 0, actual 2 at index 0
 
 Use `.verified`, not truthiness. `block` is part of the result; changing it requires a new check.
 
+## Advanced examples and replay
+
+```python
+from examples.advanced import CASES
+from kernelproof import check
+
+for name, pair in CASES.items():
+    result = check(*pair, block=64 if name in ('RoPE', 'SwiGLU', 'LayerNorm') else 32)
+    print(name, result.status, result.assumptions)
+```
+
+To write all 13 certificates (including the separate masked and full-width RMSNorm cases) and recheck independently with the same Lean version:
+
+```sh
+python3 -m examples.certificates proofs   # must be a new directory
+for file in proofs/*.lean; do lean "$file" || break; done
+```
+
+The attention backend targets single-head noncausal scaled dot-product attention with `D=BM=BN=32`; its tile sizes are fixed even when `block` is omitted. The distributed case admits a specific multi-function Python host protocol as well as the Triton kernel. It proves **mathematical shard merging**, not transport, scheduling, fault tolerance or multi-GPU execution. Use `result.assumptions` and the linked backend notes before applying any verdict.
+
 ## Generate
 
 ```python
@@ -82,7 +102,7 @@ print(run.reason, run.kernel)
 
 HTTPS endpoints accept `api_key=`; only send data to an authorized provider. The model sees the original source (including comments), block, prior candidates and verifier feedback. Providers are trusted Python code; model replies are **not**. The adapter requests up to 1500 tokens, limits response reads to 256 KB, disables redirects and defaults to a 60 s socket timeout (not an absolute deadline). Custom callables must enforce their own timeouts. `python3 -m examples.interactive` lets you relay the prompt to a chat model yourself and paste its response.
 
-The loop prechecks the reference, proposes one whole function, calls the same `check`, then gives the model the offending line/constraint or witness and requests a full revision. It stops on proof, verifier inconclusiveness, invalid provider response/error or the attempt limit (default 3, allowed 1–10). `trace` stores each checked source and verdict, including failures. It does not benchmark, execute, or automatically deploy anything. Never `exec` model output; review source independently before use.
+The loop prechecks the reference, selects an operation-specific prompt, proposes a complete candidate, calls the same `check`, then gives the model the offending line/constraint or witness and requests a full revision. It stops on proof, verifier inconclusiveness, invalid provider response/error or the attempt limit (default 3, allowed 1–10). `trace` stores each checked source and verdict, including failures. It does not benchmark, execute, or automatically deploy anything. Never `exec` model output; review source independently before use.
 
 ## Row reductions and RMSNorm
 
@@ -130,7 +150,7 @@ For real generation use the same `provider=` interface above. The reference sele
 
 ## What is trusted
 
-1. `kernelproof/frontend.py` (pointwise) and `kernelproof/rows.py` (rows) use Python's AST as a recognizer and lowers arithmetic to a small tree. It checks **all** statements and memory operations, even unused loads. It recognizes index, lane and mask forms structurally; a different form cannot silently enter the canonical Lean model. This translator and its mapping to idealized PyTorch/Triton semantics are trusted, **not themselves formally verified**. The checker is not a compiler or a guarantee that supplied Python will compile. It never imports or evaluates source.
+1. The trusted front ends in `kernelproof/` use Python ASTs. Routing by operator name is only a hint; each backend validates the entire reference and candidate. The pointwise backend lowers arithmetic to an expression tree. The row, tile and attention backends also track shapes, loop state and effects as appropriate. Each checks **all** statements and memory operations, even unused loads. It recognizes index, lane and mask forms structurally; a different form cannot silently enter the canonical Lean model. This translator and its mapping to idealized PyTorch/Triton semantics are trusted, **not themselves formally verified**. The checker is not a compiler or a guarantee that supplied Python will compile. It never imports or evaluates source.
 2. `kernelproof/checker.py` tries bounded exact integer probes for a witness. Passing those probes never implies correctness. For pointwise proofs it instantiates `kernelproof/proof.lean.in` with block numerals, numbered inputs, literal integers and fixed operators only. No supplied names, code, tactics or model-provided proofs are spliced in. In the Lean model `xs j i` means input `j` at element `i`.
 3. In the pointwise backend, `safety` proves the signed index bound for every launched lane, including tail lanes, and that active accesses are in range. `coverage` constructs the unique program/lane by division and remainder. `agreement` proves the polynomial identity. `correct` joins these to show every valid index has exactly one active writer storing the reference value. This is an extensional memory model, not a simulation of GPU instructions. Disjointness, the recognized access pattern and absence of other effects are essential.
 4. Trust the local Python/Lean installations, template, process environment and Lean kernel. Lean runs in a fresh directory, with a 20 s timeout and warnings as errors. Both final theorem axiom reports must be present and limited to `propext`, `Classical.choice`, `Quot.sound`. Review the emitted certificate and replay it independently. Source caps and timeouts are defensive limits, not an OS sandbox for a hostile multi-tenant service.

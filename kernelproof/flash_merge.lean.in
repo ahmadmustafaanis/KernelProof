@@ -1,0 +1,47 @@
+
+-- One implicit row per rank with the same replicated query. The all-gather
+-- reference concatenates the ranks' lists, while the kernel reduces scalars.
+def gathered (ranks : List (Nat → Item R)) (n : Nat) :=
+  (ranks.map (fun a => segment a n)).flatten
+
+def allMax (ranks : List (Nat → Item R)) (n : Nat) :=
+  ((ranks.map (fun a => (stream o a n (tiles n)).m)).foldr (larger o) none).getD 0
+
+def allSum (ranks : List (Nat → Item R)) (n : Nat) (g : R) (f : Item R → R) :=
+  total (fun a => scaled o (stream o a n (tiles n)) f g) ranks
+
+omit positive in
+theorem merge (ranks : List (Nat → Item R)) (n : Nat) (g : R) (f : Item R → R) :
+    allSum o ranks n g f * o.exp g = direct o f (gathered ranks n) := by
+  unfold allSum gathered direct
+  induction ranks with
+  | nil => simp [total]; grind
+  | cons a ranks ih =>
+    rw [total, List.map_cons, List.flatten_cons, totalCat]
+    have h := finalStat o a n f g
+    unfold direct at h
+    grind
+
+theorem correct (q : Nat → R) (kv : List ((Nat → R) × (Nat → R)))
+    (M N p l d : Nat) (hn : 0 < N) (world : kv ≠ [])
+    (_active : idx p l < M) (_lane : l < 32 ∧ d < 32) :
+    let ranks := kv.map (fun pair => item o q pair.1 pair.2 (idx p l))
+    let g := allMax o ranks N
+    allSum o ranks N g (fun _ => 1) ≠ 0 ∧
+    allSum o ranks N g (fun x => x.value d) / allSum o ranks N g (fun _ => 1) =
+      sdpa o (gathered ranks N) d := by
+  intro ranks g
+  constructor
+  · intro hz
+    have h := merge o ranks N g (fun _ => 1)
+    rw [hz, Semiring.zero_mul] at h
+    have nonempty : gathered ranks N ≠ [] := by
+      unfold ranks
+      cases kv with
+      | nil => contradiction
+      | cons pair rest => simp [gathered, segment]; omega
+    have := massPositive o positive _ nonempty
+    grind
+  rw [← weighted, attention, ← merge o ranks N g, ← merge o ranks N g]
+  have := o.nz g
+  grind

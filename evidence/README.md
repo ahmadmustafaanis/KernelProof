@@ -4,7 +4,7 @@
 
 Hardware/software: one NVIDIA RTX A6000, PyTorch 2.4.1+cu124, Triton 3.0.0. Both fixed runners exited successfully; all 23 `torch.testing.assert_close` comparisons passed (`atol=rtol=2e-5`). [Recorded output](gpu.txt) contains the fixture SHA-256 hashes and all comparison lines, omitting compiler warnings (a `_POSIX_C_SOURCE` redefinition). Sources copied to the isolated run directory were hash-checked against the local examples. Maximum absolute errors below are rounded, across the listed cases for each operation. No timing or speedup claims.
 
-| Operation | Lean `check` | FP32 examples, worst absolute error | Scope or missing semantics |
+| Operation | Lean `check` | FP32 examples, worst absolute error | Scope and limitations |
 |---|---|---|---|
 | Fused elementwise | proved | 5, 185, 640 elements; 4.77e-7 | difference of squares, 1-D masked tiles |
 | Row sum | proved | 5 × {1,37,128}; 1.91e-6 | one tile per row |
@@ -16,10 +16,10 @@ Hardware/software: one NVIDIA RTX A6000, PyTorch 2.4.1+cu124, Triton 3.0.0. Both
 | LayerNorm | proved | 7 × 38; 1.04e-5 | centered second reduction, masked `where`, affine bias |
 | Tiled matrix multiplication | proved | (37 × 45) @ (45 × 51); 0 | 2-D grid, BM=block, BN=BK=32, exact dot and masked K tails |
 | Online softmax | proved | 7 × 83; 7.45e-9 | exact positive exponential with shift law, late maximum 1000 |
-| FlashAttention-style streaming attention | unsupported | Q 35 × 32, K/V 74 × 32; 9.54e-7 | one noncausal head; streaming rescaling, two matrix products per tile |
-| Distributed attention | unsupported | same head, 2 × 37 KV rows; 9.54e-7 | **two shards simulated on one GPU**; partial Triton kernels, PyTorch max/rescale/sum merge vs unsharded SDPA. Actual collectives, interconnect, process groups and multiple GPUs **not tested**. |
+| FlashAttention-style streaming attention | proved | Q 35 × 32, K/V 74 × 32; 9.54e-7 | one noncausal head; streaming rescaling, two matrix products per tile |
+| Distributed attention | proved (abstract collectives) | same head, 2 × 37 KV rows; 9.54e-7 | **two shards simulated on one GPU**; partial Triton kernels, PyTorch max/rescale/sum merge vs unsharded SDPA. Actual collectives, interconnect, process groups and multiple GPUs **not tested**. |
 
-`examples/advanced.py` passes the reference and candidate source to `check`; the checker can reject the reference first. A rejection establishes neither correctness nor a bug. The distributed coverage fixture includes the multi-function collective implementation, not just its local kernel. For this row the numerical runner exercises the merge algorithm but not the collective wrappers.
+`examples/advanced.py` passes the reference and candidate source to `check`; all seven current fixture pairs pass under their respective contracts. Each proof applies to a restricted family, not all implementations of the named operation. The distributed coverage fixture includes the multi-function collective implementation, not just its local kernel. For this row the numerical runner exercises the merge algorithm but not the collective wrappers.
 
 ## Reproduce
 
@@ -33,7 +33,7 @@ lean examples/RowMean.lean
 lean examples/RMSNorm.lean
 ```
 
-Tests include output counterexamples for wrong reduction expression, division by padded rather than logical width, changed epsilon and missing weight. Wrong axes, missing masks, nonzero fill, transposed/bad weight addresses and bad stores are rejected as unsupported. These negative controls are analyzed as source only, never executed on hardware. Generator regressions exercise both mean and RMSNorm repair after a bad denominator. A separate pointwise regression passes every probe but fails Lean.
+Tests include output counterexamples for wrong reduction expression, division by padded rather than logical width, changed epsilon and missing weight. Wrong axes, missing masks, nonzero fill, transposed/bad weight addresses and bad stores are rejected as unsupported. These negative controls are analyzed as source only, never executed on hardware. Generator regressions exercise both mean and RMSNorm repair after a bad denominator. Advanced controls include reversed rotary signs, swapped gate inputs, unmasked centering, wrong matrix strides, stale softmax state, incorrect attention rescaling and missing collective reductions. A separate pointwise regression passes every probe but fails Lean.
 
 Optional numerical reproduction on a trusted CUDA system with PyTorch and Triton installed, after reviewing the fixed scripts:
 

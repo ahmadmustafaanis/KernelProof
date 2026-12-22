@@ -1,0 +1,17 @@
+
+theorem correct (q k v : Nat → R) (M N p l d : Nat) (hn : 0 < N)
+    (_active : idx p l < M) (_lane : l < 32 ∧ d < 32) :
+    let a := item o q k v (idx p l)
+    let u := stream o a N (tiles N)
+    u.acc (fun _ => 1) ≠ 0 ∧
+    u.acc (fun x => x.value d) / u.acc (fun _ => 1) = sdpa o (segment a N) d := by
+  dsimp only
+  constructor
+  · intro hz
+    have h := finalStat o (item o q k v (idx p l)) N (fun _ => 1) 0
+    unfold scaled at h
+    rw [hz, Semiring.zero_mul, Semiring.zero_mul] at h
+    have := massPositive o positive (segment (item o q k v (idx p l)) N) (by simp [segment]; omega)
+    grind
+  rw [← weighted]
+  exact localCorrect o _ _ _ hn
