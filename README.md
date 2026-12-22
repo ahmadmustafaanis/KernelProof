@@ -55,6 +55,39 @@ print(bad.witness)  # x=[1], y=[1], expected 0, actual 2 at index 0
 
 Use `.verified`, not truthiness. `block` is part of the result; changing it requires a new check.
 
+## FlashAttention: a one-character bug that passes at 32 keys
+
+Change only the score mask, leaving the key and value loads safely masked:
+
+```diff
+- scores = tl.where(j[None, :] < N, scores, float("-inf"))
++ scores = tl.where(j[None, :] <= N, scores, float("-inf"))
+```
+
+With 32 keys, the tile is full and neither kernel visits index 32. With 33 keys, the second tile includes a padded lane at index 33. The extra `=` lets that lane contribute to the softmax denominator. For zero queries and keys and all-one values, the result drops from `1` to `33/34`.
+
+| Keys | PyTorch | Correct Triton | Buggy Triton | Buggy vs. PyTorch |
+|---:|---:|---:|---:|---|
+| 32 | 1.00000000 | 1.00000000 | 1.00000000 | Pass |
+| 33 | 1.00000000 | 0.99999994 | 0.97058827 | Fail |
+
+**KernelProof returns `proved` for the original and `unsupported` for the mutation.** The source recognizer rejects `<=` before Lean runs. The [RTX A6000 comparison](evidence/README.md#one-character-flashattention-negative-control) supplies the counterexample, not Lean.
+
+Reproduce both verdicts from the repository root without a GPU:
+
+```python
+from examples.advanced import CASES
+from examples.sources import read_functions
+from kernelproof import check
+
+reference, correct = CASES['FlashAttention']
+buggy = read_functions('flash_tail_bug.py')['flash_kernel']
+print(check(reference, correct, block=32).status)  # proved
+print(check(reference, buggy, block=32).status)    # unsupported
+```
+
+To run the [numerical comparison](examples/flash_tail_bug.py) with PyTorch and Triton on CUDA, use `python3 examples/flash_tail_bug.py`.
+
 ## Advanced examples and replay
 
 ```python
