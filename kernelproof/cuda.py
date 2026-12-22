@@ -17,9 +17,11 @@ PRELUDE = '''#define __global__ __attribute__((global))
 struct KPDim { unsigned x,y,z; };
 extern const __device__ KPDim blockDim, blockIdx, threadIdx;
 extern __device__ float rsqrtf(float);
+extern __device__ float fabsf(float);
+extern __device__ float fmaxf(float, float);
 extern __device__ void __syncthreads();
 '''
-BUILTINS = {'blockDim', 'blockIdx', 'threadIdx', 'rsqrtf', '__syncthreads'}
+BUILTINS = {'blockDim', 'blockIdx', 'threadIdx', 'rsqrtf', 'fabsf', 'fmaxf', '__syncthreads'}
 INDEX = {'int', 'unsigned int'}
 
 
@@ -168,7 +170,7 @@ class Kernel:
         return Fraction(token[:-1])
 
     def bind(self, var, value):
-        require(var['name'] not in self.names and not var.get('storageClass'), 'no shadowing or storage qualifiers')
+        require(var['name'] not in self.names and not var.get('storageClass') and not var.get('tls'), 'no shadowing or storage qualifiers')
         self.names.add(var['name'])
         self.env[var['id']] = value
 
