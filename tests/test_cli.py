@@ -49,6 +49,18 @@ class AgentCLI(unittest.TestCase):
         self.invoke('error', 4, '--proof', self.proof)
         self.assertEqual(self.proof.read_text(), 'keep me')
 
+    def test_observations(self):
+        data = self.ref.parent / 'runs.json'
+        data.write_text('[{"expected":[2.0],"actual":[2.0],"repeats":[[3.0]]}]')
+        r = self.invoke('proved', 0, '--observations', data, '--dtype', 'float16')
+        self.assertEqual(r['levels']['L8']['status'], 'tested_fail')
+        self.assertEqual(r['levels']['L6']['metrics']['dtype'], 'float16')
+        self.assertEqual(r['levels']['L6']['evidence'], 'caller_outputs')
+        self.invoke('error', 4, '--observations', data, '--dtype', 'off')
+        self.invoke('error', 4, '--rtol', 'nan')
+        data.write_text('[{}]')
+        self.invoke('error', 4, '--observations', data)
+
     def test_disproved(self):
         self.kernel.write_text(WRONG)
         r = self.invoke('disproved', 1, '--proof', self.proof)

@@ -12,7 +12,7 @@ from typing import Literal
 
 from .frontend import Parser, require
 from .report import Level, format_summary, static_levels
-from . import ir, cuda, cuda_rows, cuda_tree, rows, nonlinear, layer, matmul, softmax, flash
+from . import numerics, ir, cuda, cuda_rows, cuda_tree, rows, nonlinear, layer, matmul, softmax, flash
 
 CONTRACT = ('Exact commutative-ring arithmetic, not IEEE floats. Equal contiguous 1-D '
             'tensors, 1 <= N <= 2147482624, disjoint buffers, inputs in positional '
@@ -149,8 +149,17 @@ def layout_certificate(ref, summary):
 
 
 def check(torch_code: str, kernel_code: str, *, block: int = 128,
-          width: int | None = None, backend: str = 'triton', items_per_lane: int = 1) -> Result:
-    """Compare source strings. For row operations width=None means all N in 1..block."""
+          width: int | None = None, backend: str = 'triton', items_per_lane: int = 1,
+          dtype: str | None = 'float32', atol: float = 1e-6, rtol: float = 1e-5,
+          observations: list[numerics.Observation] | None = None) -> Result:
+    """Compare source strings. Numerical tests never change the exact verdict.
+
+    By default, pointwise programs get rounded-IR probes. Pass dtype=None
+    for static checks only, or observations to analyze captured outputs instead.
+    """
+    numerics.validate(dtype, atol, rtol, observations)
+    captured = (numerics.findings(((case, {}) for case in observations), 'caller_outputs', dtype, atol, rtol)
+                if observations is not None else None)
     contract = cuda.CONTRACT if backend == 'cuda' else CONTRACT
     lowered = False
     summary = None
@@ -161,6 +170,11 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
         if status == 'disproved' and summary is not None:
             partial = layout_certificate(ref, summary)
         levels = static_levels(status, lowered, partial is not None)
+        if captured is not None:
+            levels.update(captured)
+        elif dtype is not None and lowered and summary is not None:
+            cases = numerics.probes(ref, summary, r.inputs, dtype)
+            levels.update(numerics.findings(cases, 'rounded_ir', dtype, atol, rtol))
         return Result(status, message, block, witness, proof, contract, items_per_lane, levels, partial)
 
     try:

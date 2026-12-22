@@ -208,7 +208,7 @@ class Pointwise(Kernel):
         if kind == 'UnaryOperator' and op == '-':
             arg, = children(node, 1)
             require(dtype(node) in ('float', 'int'), 'no unsigned negation')
-            return binary('-', Value('int', 0, tensor=False), self.expr(arg), None)
+            return ir.negate(self.expr(arg), None)
         if kind == 'BinaryOperator' and op in ('+', '-', '*'):
             x, y = map(self.expr, children(node, 2))
             if isinstance(x, ir.Index) or isinstance(y, ir.Index):

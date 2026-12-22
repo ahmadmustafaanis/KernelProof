@@ -123,7 +123,7 @@ class Parser:
         if isinstance(n, a.Constant) and type(n.value) is int and n.value <= 32767:
             return Value('int', n.value, tensor=False)
         if isinstance(n, a.UnaryOp) and isinstance(n.op, a.USub):
-            return binary('-', Value('int', 0, tensor=False), self.expr(n.operand), n)
+            return ir.negate(self.expr(n.operand), n)
         if isinstance(n, a.BinOp) and type(n.op) in OPS:
             x, y = self.expr(n.left), self.expr(n.right)
             if self.kernel and (isinstance(x, ir.Index) or isinstance(y, ir.Index)):

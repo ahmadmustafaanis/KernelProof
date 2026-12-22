@@ -32,6 +32,8 @@ class Value:
             return xs[self.left]
         if self.op == 'int':
             return self.left
+        if self.op == 'neg':
+            return -self.left.evaluate(xs)
         return EVAL[self.op](self.left.evaluate(xs), self.right.evaluate(xs))
 
     def lean(self, index):
@@ -39,8 +41,16 @@ class Value:
             return f'(xs {self.left} {index})'
         if self.op == 'int':
             return str(self.left)
+        if self.op == 'neg':
+            return f'(-{self.left.lean(index)})'
         require(self.op in EVAL, 'unresolved operation in proof expression')
         return f'({self.left.lean(index)} {self.op} {self.right.lean(index)})'
+
+
+def negate(x, node):
+    # Do not turn -x into 0-x: exact values agree but signed zeros differ.
+    require(isinstance(x, Value) and x.size + 1 <= 128, 'expected bounded arithmetic', node)
+    return Value('neg', x, size=x.size + 1, tensor=x.tensor)
 
 
 def binary(op, x, y, node):
@@ -159,6 +169,8 @@ def resolve(expr, reads, address):
         read = reads[expr.left]
         require(read.address == address, 'store depends on a different element or inactive lane')
         return Value('input', read.buffer)
+    if expr.op == 'neg':
+        return negate(resolve(expr.left, reads, address), None)
     require(expr.op in EVAL, 'unsupported scalar operation')
     return binary(expr.op, resolve(expr.left, reads, address), resolve(expr.right, reads, address), None)
 
