@@ -1,0 +1,20 @@
+-- Sqrt is a shared primitive; no axiom for RMSNorm, reductions, or rsqrt.
+def spec (x @WEIGHT@ : Nat → R) (root : R → R) (n p j : Nat) : R :=
+  @REF@
+def stored (x @WEIGHT@ : Nat → R) (root : R → R) (n p j : Nat) : R :=
+  @KERNEL@
+
+theorem correct (x @WEIGHT@ : Nat → R) (root : R → R) (m n p j : Nat)
+    (hp : p < m) (hj : j < n) (shape : 0 < n ∧ n ≤ @B@) @WIDTH@ :
+    ∃ q k, q < m ∧ k < @B@ ∧ (@STORE@) ∧ addr n q k = p*n+j ∧
+      stored x @WEIGHT@ root n q k = spec x @WEIGHT@ root n p j ∧
+      ∀ u v, u < m → v < @B@ → (@OTHER@) → addr n u v = p*n+j → u = q ∧ v = k := by
+  refine ⟨p, j, hp, by omega, by omega, rfl, ?_, ?_⟩
+  · unfold stored spec
+    rw [reduced x n p shape @ARG@]
+    unfold load addr
+    rw [ite_eq_left (show @ACTIVE@ from by omega)]
+    @DENOM@
+    all_goals grind
+  · intro u v _ hv ha e
+    exact unique n u p v j (by omega) hj e
