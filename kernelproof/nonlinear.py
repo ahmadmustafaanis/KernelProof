@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from fractions import Fraction
 
+from . import ir
 from .frontend import Parser, Value, binary, call, named, require, zero
 
 
@@ -55,7 +56,7 @@ class Lanes(Parser):
         for key in node.keywords:
             require(key.arg in extras and key.arg not in kw, 'unsupported memory keyword', node)
             kw[key.arg] = key.value
-        require('mask' in kw and self.expr(kw['mask']) == 'mask', 'expected canonical mask', node)
+        require('mask' in kw and self.expr(kw['mask']) == ir.Guard(ir.FLAT), 'expected canonical mask', node)
         if 'other' in kw:
             val = kw['other']
             require(zero(val) or (isinstance(val, a.Constant) and type(val.value) is float
@@ -65,7 +66,7 @@ class Lanes(Parser):
         if self.rope and (not load or name == self.inputs[0]):
             require(offset in ('even', 'odd'), 'use 2*i and 2*i+1 for pair members', node)
             return int(offset == 'odd')
-        require(offset == 'offset', 'use lane index for gate, up, cos and sin', node)
+        require(offset == ir.FLAT, 'use lane index for gate, up, cos and sin', node)
         return self.inputs.index(name) + int(self.rope) if load else 0
 
     def expr(self, n):
@@ -84,7 +85,7 @@ class Lanes(Parser):
             if self.kernel and isinstance(n, a.BinOp):
                 if isinstance(n.op, a.Mult) and (number(n.left, 2) or number(n.right, 2)):
                     x, y = self.expr(n.left), self.expr(n.right)
-                    if x == 'offset' or y == 'offset':
+                    if x == ir.FLAT or y == ir.FLAT:
                         return 'even'
                     return binary('*', x, y, n)
                 if isinstance(n.op, a.Add) and number(n.right, 1):

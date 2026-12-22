@@ -11,7 +11,7 @@ import tempfile
 from typing import Literal
 
 from .frontend import Parser, require
-from . import cuda, cuda_rows, cuda_tree, rows, nonlinear, layer, matmul, softmax, flash
+from . import ir, cuda, cuda_rows, cuda_tree, rows, nonlinear, layer, matmul, softmax, flash
 
 CONTRACT = ('Exact commutative-ring arithmetic, not IEEE floats. Equal contiguous 1-D '
             'tensors, 1 <= N <= 2147482624, disjoint buffers, inputs in positional '
@@ -151,11 +151,13 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
             else:
                 k = rows.RowParser(kernel_code, True, width == block) if is_row else Parser(kernel_code, True)
                 require(len(r.inputs) == len(k.inputs), 'wrong number of input pointers')
-                kernel = k.parse()
+                kernel = k.parse() if is_row else k.lower()
             if is_row:
                 require(ref.rms == kernel.rms, 'wrong output shape; expected ' + ('[M,N]' if ref.rms else '[M]'))
                 witness = rows.witness(ref, kernel, r.inputs, block, width)
             else:
+                summary = ir.execute(kernel, block)
+                kernel = summary.outputs[0].value
                 witness = counterexample(ref, kernel, r.inputs)
             if witness is not None:
                 return Result('disproved', 'Output differs under exact arithmetic', block,

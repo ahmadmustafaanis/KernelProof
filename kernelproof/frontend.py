@@ -1,18 +1,9 @@
 """Fail-closed Python AST recognizer. No user names or text reach Lean."""
 import ast as a
-from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-import operator
 
-
-class Unsupported(ValueError):
-    pass
-
-
-def require(condition, message, node=None):
-    if not condition:
-        line = getattr(node, 'lineno', None)
-        raise Unsupported(f'line {line}: {message}' if line else message)
+from . import ir
+from .ir import Value, Unsupported, binary, require
 
 
 def reject_underflow(src, tree):
@@ -56,37 +47,6 @@ def function(src, kernel, length='N'):
 
 RESERVED = {'tl', 'torch', 'triton', '__debug__'}
 OPS = {a.Add: '+', a.Sub: '-', a.Mult: '*'}
-EVAL = {'+': operator.add, '-': operator.sub, '*': operator.mul}
-
-
-@dataclass(frozen=True)
-class Value:
-    op: str
-    left: object
-    right: object = None
-    size: int = 1
-    tensor: bool = True
-
-    def evaluate(self, xs):
-        if self.op == 'input':
-            return xs[self.left]
-        if self.op == 'int':
-            return self.left
-        return EVAL[self.op](self.left.evaluate(xs), self.right.evaluate(xs))
-
-    def lean(self, index):
-        if self.op == 'input':
-            return f'(xs {self.left} {index})'
-        if self.op == 'int':
-            return str(self.left)
-        return f'({self.left.lean(index)} {self.op} {self.right.lean(index)})'
-
-
-def binary(op, x, y, node):
-    require(isinstance(x, Value) and isinstance(y, Value), 'expected tensor arithmetic', node)
-    size = x.size + y.size + 1
-    require(size <= 128, 'expanded expression too large', node)
-    return Value(op, x, y, size, x.tensor or y.tensor)
 
 
 def named(node, name):
@@ -109,6 +69,7 @@ class Parser:
         self.kernel = kernel
         self.inputs = self.names[:-3] if kernel else self.names
         require(1 <= len(self.inputs) <= 8, 'expected 1–8 tensor inputs')
+        self.program = ir.Program(len(self.inputs)) if kernel else None
         self.env = {} if kernel else {x: Value('input', i) for i, x in enumerate(self.inputs)}
 
     def assignments(self, statements):
@@ -121,34 +82,37 @@ class Parser:
             self.env[name] = self.expr(stmt.value)
 
     def parse(self):
+        require(not self.kernel, 'use lower() for a kernel')
         self.assignments(self.body[:-1])
         last = self.body[-1]
-        if self.kernel:
-            require(isinstance(last, a.Expr) and call(last.value, 'tl', 'store'),
-                    'end with one tl.store', last)
-            node = last.value
-            self.memory(node, False)
-            result = self.expr(node.args[1])
-        else:
-            require(isinstance(last, a.Return), 'expected return', last)
-            result = self.expr(last.value)
+        require(isinstance(last, a.Return), 'expected return', last)
+        result = self.expr(last.value)
         require(isinstance(result, Value) and result.tensor, 'expected tensor result', last)
         return result
+
+    def lower(self):
+        self.assignments(self.body[:-1])
+        last = self.body[-1]
+        require(isinstance(last, a.Expr) and call(last.value, 'tl', 'store'), 'end with tl.store', last)
+        address = self.memory(last.value, False)
+        result = self.expr(last.value.args[1])
+        require(isinstance(result, Value) and result.tensor, 'expected tensor result', last)
+        self.program.store(*address, result)
+        return self.program
 
     def memory(self, node, load):
         require(len(node.args) == (1 if load else 2), 'use keyword mask=', node)
         ptr = node.args[0]
+        buffers = self.names[:-2]
         require(isinstance(ptr, a.BinOp) and isinstance(ptr.op, a.Add)
-                and isinstance(ptr.left, a.Name) and self.expr(ptr.right) == 'offset',
-                'address must be pointer + canonical offsets', node)
-        name = ptr.left.id
-        require(name in self.inputs if load else name == self.names[-3],
-                'load only inputs; store only output', node)
+                and isinstance(ptr.left, a.Name) and ptr.left.id in buffers,
+                'address must be pointer + index', node)
+        index = self.expr(ptr.right)
         kw = {k.arg: k.value for k in node.keywords}
-        require(len(kw) == len(node.keywords) and 'mask' in kw and self.expr(kw['mask']) == 'mask'
+        require(len(kw) == len(node.keywords) and 'mask' in kw
                 and (len(kw) == 1 or (load and len(kw) == 2 and 'other' in kw and zero(kw['other']))),
                 'require mask=offsets < N; only optional load other=0', node)
-        return name
+        return buffers.index(ptr.left.id), index, self.expr(kw['mask'])
 
     def expr(self, n):
         if isinstance(n, a.Name) and n.id in self.env:
@@ -159,11 +123,8 @@ class Parser:
             return binary('-', Value('int', 0, tensor=False), self.expr(n.operand), n)
         if isinstance(n, a.BinOp) and type(n.op) in OPS:
             x, y = self.expr(n.left), self.expr(n.right)
-            if self.kernel:
-                if isinstance(n.op, a.Mult) and (x, y) in [('pid', 'block'), ('block', 'pid')]:
-                    return 'base'
-                if isinstance(n.op, a.Add) and (x, y) in [('base', 'lane'), ('lane', 'base')]:
-                    return 'offset'
+            if self.kernel and (isinstance(x, ir.Index) or isinstance(y, ir.Index)):
+                return self.program.index(OPS[type(n.op)], x, y)
             return binary(OPS[type(n.op)], x, y, n)
         if not self.kernel:
             for name, op in [('add', '+'), ('sub', '-'), ('mul', '*')]:
@@ -173,17 +134,17 @@ class Parser:
                     return binary(op, x, self.expr(n.args[1]), n)
         else:
             if named(n, 'BLOCK'):
-                return 'block'
+                return ir.BLOCK
             if call(n, 'tl', 'program_id') and a.unparse(n) in ('tl.program_id(0)', 'tl.program_id(axis=0)'):
-                return 'pid'
+                return ir.PID
             if call(n, 'tl', 'arange') and a.unparse(n) == 'tl.arange(0, BLOCK)':
-                return 'lane'
+                return ir.LANE
             if isinstance(n, a.Compare):
                 require(len(n.ops) == 1 and isinstance(n.ops[0], a.Lt)
-                        and named(n.comparators[0], self.length) and self.expr(n.left) == 'offset',
+                        and named(n.comparators[0], self.length),
                         f'mask must be offsets < {self.length} (strict upper bound)', n)
-                return 'mask'
+                return ir.Guard(self.expr(n.left))
             if call(n, 'tl', 'load'):
-                return Value('input', self.inputs.index(self.memory(n, True)))
+                return self.program.load(*self.memory(n, True))
         raise Unsupported(f"line {getattr(n, 'lineno', '?')}: unsupported {type(n).__name__}; "
                           'use defined locals, +, -, *, and canonical masked indexing')

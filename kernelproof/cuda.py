@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
+from . import ir
 from .frontend import Value, Unsupported, binary, require
 
 # No headers, SDK, compiler driver, plugins, architecture-specific code or linker.
@@ -179,22 +180,30 @@ class Kernel:
 
 
 class Pointwise(Kernel):
-    guarded = False
+    guard = None
+
+    def __init__(self, source, arity):
+        super().__init__(source, arity)
+        self.program = ir.Program(arity)
+
+    def access(self, node):
+        ptr, idx = self.address(node)
+        require(isinstance(ptr, str) and (ptr == 'out' or ptr.startswith('in')), 'use a pointer parameter')
+        buffer = self.program.inputs if ptr == 'out' else int(ptr[2:])
+        return buffer, self.expr(idx), self.guard
 
     def expr(self, node):
         node = strip(node)
         kind = node.get('kind')
         if kind in ('DeclRefExpr', 'MemberExpr'):
-            return self.role(node)
+            role = self.role(node)
+            return {'p': ir.PID, 'block': ir.BLOCK, 't': ir.LANE}.get(role, role)
         if kind in ('IntegerLiteral', 'FloatingLiteral'):
             num = self.literal(node)
             require(num.denominator == 1 and 0 <= num <= 32767, 'use integer constants 0..32767')
             return Value('int', int(num), tensor=False)
         if kind == 'ArraySubscriptExpr':
-            ptr, idx = self.address(node)
-            require(self.guarded and isinstance(ptr, str) and ptr.startswith('in') and self.expr(idx) == 'i',
-                    'read only input[i] inside the tail guard')
-            return Value('input', int(ptr[2:]))
+            return self.program.load(*self.access(node))
         op = node.get('opcode')
         if kind == 'UnaryOperator' and op == '-':
             arg, = children(node, 1)
@@ -202,10 +211,9 @@ class Pointwise(Kernel):
             return binary('-', Value('int', 0, tensor=False), self.expr(arg), None)
         if kind == 'BinaryOperator' and op in ('+', '-', '*'):
             x, y = map(self.expr, children(node, 2))
-            if op == '*' and (x, y) in (('p', 'block'), ('block', 'p')):
-                return 'base'
-            if op == '+' and (x, y) in (('base', 't'), ('t', 'base')):
-                return 'i'
+            if isinstance(x, ir.Index) or isinstance(y, ir.Index):
+                require(dtype(node) in INDEX, 'index arithmetic must be integral')
+                return self.program.index(op, x, y)
             require(dtype(node) == 'float', 'unsupported index or integer arithmetic')
             return binary(op, x, y, None)
         raise Unsupported(f'unsupported CUDA expression: {kind}')
@@ -217,7 +225,7 @@ class Pointwise(Kernel):
         if isinstance(val, Value):
             require(dtype(var) == 'float', 'use float for data temporaries')
         else:
-            require(dtype(var) in INDEX and val in ('p', 'block', 't', 'base', 'i', 'n'),
+            require(dtype(var) in INDEX and (isinstance(val, ir.Index) or val == 'n'),
                     'use int or unsigned for index temporaries')
         self.bind(var, val)
 
@@ -231,26 +239,28 @@ class Pointwise(Kernel):
         require(cond.get('kind') == 'BinaryOperator', 'expected a simple index comparison')
         x, y = map(self.expr, children(cond, 2))
         guard = (x, cond.get('opcode'), y)
+        index = y if x == 'n' else x
+        require(isinstance(index, ir.Index), 'expected a lane index')
         then = statements(branch)
         tail = self.body[idx+1:]
-        if guard in (('i', '<', 'n'), ('n', '>', 'i')):
+        if guard in ((index, '<', 'n'), ('n', '>', index)):
             require(not tail, 'no statements after guarded body')
             live = then
         else:
-            require(guard in (('i', '>=', 'n'), ('n', '<=', 'i')) and len(then) == 1
+            require(guard in ((index, '>=', 'n'), ('n', '<=', index)) and len(then) == 1
                     and then[0]['kind'] == 'ReturnStmt' and not children(then[0]),
                     'guard must select exactly i < n')
             live = tail
-        self.guarded = True
+        self.guard = ir.Guard(index)
         require(live, 'missing output store')
         for stmt in live[:-1]:
             self.local(stmt)
         lhs, rhs = operator(live[-1], '=')
-        ptr, index = self.address(lhs)
-        require(ptr == 'out' and self.expr(index) == 'i', 'write only out[i]')
+        address = self.access(lhs)
         value = self.expr(rhs)
         require(isinstance(value, Value), 'expected output arithmetic')
-        return value
+        self.program.store(*address, value)
+        return self.program
 
 
 CONTRACT = ('Exact arithmetic, not IEEE; equal contiguous disjoint float arrays, inputs in order, '
