@@ -1,0 +1,7 @@
+c9b6e059d2893f36714157909af8c73c653cb262c29b4bd40ae20920606740ef  examples/cuda_fixed.cu
+727e055a23199105ef5b70dc03a44d5222024bc9bde02bb0aabeeebc08170dba  examples/cuda_epsilon_bug.py
+Cuda compilation tools, release 12.4, V12.4.131
+NVIDIA RTX A6000 2.4.1+cu124 12.4
+N=3, w=3, FP32, rtol=atol=2e-5, reference eps=1e-5, mutated eps=1e-6
+x=2 PyTorch=2.999996424 correct=2.999996185 wrong=2.999999523 wrong_matches=True
+x=0.001 PyTorch=0.904534042 correct=0.904534042 wrong=2.121320248 wrong_matches=False
