@@ -11,6 +11,7 @@ import tempfile
 from typing import Literal
 
 from .frontend import Parser, require
+from .report import Level, format_summary, static_levels
 from . import ir, cuda, cuda_rows, cuda_tree, rows, nonlinear, layer, matmul, softmax, flash
 
 CONTRACT = ('Exact commutative-ring arithmetic, not IEEE floats. Equal contiguous 1-D '
@@ -29,6 +30,12 @@ class Result:
     proof: str | None = field(default=None, repr=False)
     assumptions: str = CONTRACT
     items_per_lane: int = 1
+    levels: dict[str, Level] = field(default_factory=dict, repr=False)
+    layout_proof: str | None = field(default=None, repr=False)
+
+    def summary(self):
+        """Return the human-readable evidence report; use .levels for structured data."""
+        return format_summary(self)
 
     @property
     def verified(self):
@@ -62,7 +69,7 @@ def certificate(ref, kernel, block):
             .replace('@SPEC@', ref.lean('i')).replace('@STORE@', kernel.lean('(addr p l)')))
 
 
-def prove(source):
+def prove(source, theorems=('safety', 'correct')):
     env = {k: os.environ[k] for k in ('PATH', 'HOME', 'ELAN_HOME') if k in os.environ}
     env['ELAN_TOOLCHAIN'] = TOOLCHAIN
     with tempfile.TemporaryDirectory() as wd:
@@ -70,7 +77,7 @@ def prove(source):
                            capture_output=True, env=env, timeout=20)
     if p.returncode:
         return 'Lean failed: ' + (p.stdout or p.stderr)[:800]
-    for theorem in ('safety', 'correct'):
+    for theorem in theorems:
         m = re.search(rf"^'{theorem}' depends on axioms: \[([^\]]*)\]$", p.stdout, re.M)
         if not m or not set(m[1].split(', ')) <= {'propext', 'Classical.choice', 'Quot.sound'}:
             return 'missing or unexpected Lean axiom report'
@@ -126,10 +133,36 @@ def _reference(src, width, block, backend):
     return Parser(src, False)
 
 
+def layout_certificate(ref, summary):
+    """Independently check pointwise safety and ownership when values disagree."""
+    source = (ir.unrolled_certificate(ref, summary) if len(summary.outputs) > 1
+              else certificate(ref, summary.outputs[0].value, summary.block))
+    geometry, marker, _ = source.partition('open Lean.Grind')
+    if not marker:
+        return None
+    partial = geometry + '#print axioms safety\n#print axioms coverage\n'
+    try:
+        return partial if prove(partial, ('safety', 'coverage')) is None else None
+    except (OSError, subprocess.SubprocessError):
+        # A missing Lean binary never invalidates a concrete arithmetic witness.
+        return None
+
+
 def check(torch_code: str, kernel_code: str, *, block: int = 128,
           width: int | None = None, backend: str = 'triton', items_per_lane: int = 1) -> Result:
     """Compare source strings. For row operations width=None means all N in 1..block."""
     contract = cuda.CONTRACT if backend == 'cuda' else CONTRACT
+    lowered = False
+    summary = None
+    ref = None
+
+    def finish(status, message, *, witness=None, proof=None):
+        partial = None
+        if status == 'disproved' and summary is not None:
+            partial = layout_certificate(ref, summary)
+        levels = static_levels(status, lowered, partial is not None)
+        return Result(status, message, block, witness, proof, contract, items_per_lane, levels, partial)
+
     try:
         r = parse_reference(torch_code, width, block, backend, items_per_lane)
         if items_per_lane > 1:
@@ -144,9 +177,10 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
             if hasattr(r.backend, 'witness'):
                 witness = r.backend.witness(r.ref, kernel_code)
                 if witness is not None:
-                    return Result('disproved', 'Output differs under exact arithmetic', block,
-                                  witness, assumptions=contract, items_per_lane=items_per_lane)
+                    lowered = True
+                    return finish('disproved', 'Output differs under exact arithmetic', witness=witness)
             proof = r.backend.certificate(r.ref, kernel_code, block)
+            lowered = True
         else:
             is_row = isinstance(r, rows.RowParser)
             if is_row:
@@ -177,9 +211,9 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
                     witness = counterexample(ref, store.value, r.inputs, store.address.bias)
                     if witness is not None:
                         break
+            lowered = True
             if witness is not None:
-                return Result('disproved', 'Output differs under exact arithmetic', block,
-                              witness, assumptions=contract, items_per_lane=items_per_lane)
+                return finish('disproved', 'Output differs under exact arithmetic', witness=witness)
             if is_row:
                 require(kernel.schedule != ir.Schedule.LOGICAL, 'missing reduction schedule')
                 builder = cuda_tree if backend == 'cuda' else rows
@@ -192,10 +226,9 @@ def check(torch_code: str, kernel_code: str, *, block: int = 128,
                     proof = proof.replace('A lane performs', 'A CUDA thread performs')
         error = prove(proof)
     except (SyntaxError, RecursionError, ValueError, OverflowError) as exc:
-        return Result('unsupported', str(exc)[:500], block, assumptions=contract, items_per_lane=items_per_lane)
+        return finish('unsupported', str(exc)[:500])
     except (OSError, subprocess.SubprocessError) as exc:
         error = f'Verification backend unavailable: {exc}'
     if error:
-        return Result('inconclusive', error, block, assumptions=contract, items_per_lane=items_per_lane)
-    return Result('proved', 'Lean verified safety, unique coverage and all stored values',
-                  block, proof=proof, assumptions=contract, items_per_lane=items_per_lane)
+        return finish('inconclusive', error)
+    return finish('proved', 'Lean verified safety, unique coverage and all stored values', proof=proof)

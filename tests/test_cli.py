@@ -41,6 +41,8 @@ class AgentCLI(unittest.TestCase):
         r = self.invoke('proved', 0, '--proof', self.proof)
         self.assertEqual(Path(r['proof_path']), self.proof)
         self.assertEqual(r['items_per_lane'], 1)
+        self.assertEqual(r['levels']['L4']['status'], 'proved')
+        self.assertEqual(r['levels']['L8']['status'], 'not_checked')
         self.assertIn('1 <= N', r['assumptions'])
         self.assertIsNone(prove(self.proof.read_text()))
         self.proof.write_text('keep me')

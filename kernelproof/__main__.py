@@ -59,7 +59,8 @@ def main(argv=None):
         reply = dict(status=result.status, verified=result.verified, message=result.message,
                      backend=args.backend, block=result.block, width=args.width,
                      items_per_lane=result.items_per_lane, assumptions=result.assumptions,
-                     witness=result.witness, proof_path=proof_path)
+                     witness=result.witness, proof_path=proof_path,
+                     levels={key: level.as_dict() for key, level in result.levels.items()})
     except (OSError, ValueError) as exc:
         reply = dict(status='error', verified=False, message=str(exc), proof_path=None)
     print(json.dumps(reply, allow_nan=False))
