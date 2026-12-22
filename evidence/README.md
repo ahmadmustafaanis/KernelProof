@@ -13,8 +13,8 @@ Hardware/software: one NVIDIA RTX A6000, PyTorch 2.4.1+cu124, Triton 3.0.0. Both
 | Weighted RMSNorm | proved | same plus unmasked 5 × 128; 4.77e-7 | exact reciprocal square root, epsilon 1e-5; zero and tiny rows included |
 | RoPE | proved | 7 × 38; 2.38e-7 | interleaved pairs, strided reads, two stores |
 | SwiGLU | proved | 7 × 38; 2.38e-7 | exact SiLU and sigmoid formulas, shared exp |
-| LayerNorm | unsupported | 7 × 38; 1.04e-5 | centered second reduction, masked `where`, affine bias |
-| Tiled matrix multiplication | unsupported | (37 × 45) @ (45 × 51); 0 | 2-D grid, K loop, `tl.dot`, broadcasts |
+| LayerNorm | proved | 7 × 38; 1.04e-5 | centered second reduction, masked `where`, affine bias |
+| Tiled matrix multiplication | proved | (37 × 45) @ (45 × 51); 0 | 2-D grid, BM=block, BN=BK=32, exact dot and masked K tails |
 | Online softmax | unsupported | 7 × 83; 7.45e-9 | loop invariant for max/exponential sum, late maximum 1000 |
 | FlashAttention-style streaming attention | unsupported | Q 35 × 32, K/V 74 × 32; 9.54e-7 | one noncausal head; streaming rescaling, two matrix products per tile |
 | Distributed attention | unsupported | same head, 2 × 37 KV rows; 9.54e-7 | **two shards simulated on one GPU**; partial Triton kernels, PyTorch max/rescale/sum merge vs unsharded SDPA. Actual collectives, interconnect, process groups and multiple GPUs **not tested**. |

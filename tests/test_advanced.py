@@ -3,12 +3,12 @@ import ast
 import unittest
 
 from examples.advanced import CASES
-from kernelproof import check
+from kernelproof import check, generate
 
 
 class AdvancedCoverage(unittest.TestCase):
     def test_matrix(self):
-        supported = {"RoPE", "SwiGLU"}
+        supported = {"RoPE", "SwiGLU", "LayerNorm", "Tiled matmul"}
         self.assertEqual(len(CASES), 7)
         for name, (reference, kernel) in CASES.items():
             with self.subTest(name=name):
@@ -23,6 +23,17 @@ class AdvancedCoverage(unittest.TestCase):
                 self.assertEqual(result.status, expected, result.message)
                 self.assertEqual(result.verified, name in supported)
                 self.assertEqual(result.proof is not None, name in supported)
+
+    def test_advanced_repair(self):
+        for name, old, bad, block in [('LayerNorm', 'x - mean', 'x + mean', 64),
+                                      ('Tiled matmul', 'a, b, input_precision', 'b, a, input_precision', 32)]:
+            with self.subTest(name=name):
+                ref, candidate = CASES[name]
+                self.assertIn(old, candidate)
+                answers = iter([candidate.replace(old, bad), candidate])
+                run = generate(ref, block=block, provider=lambda messages: next(answers))
+                self.assertEqual(run.kernel, candidate, run)
+                self.assertEqual([step.result.status for step in run.trace], ['unsupported', 'proved'])
 
     def test_distributed_includes_host_and_local_kernel(self):
         reference, kernel = CASES['Distributed attention']

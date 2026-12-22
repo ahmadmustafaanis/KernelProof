@@ -11,7 +11,7 @@ import tempfile
 from typing import Literal
 
 from .frontend import Parser, require
-from . import rows, nonlinear
+from . import rows, nonlinear, layer, matmul
 
 CONTRACT = ('Exact commutative-ring arithmetic, not IEEE floats. Equal contiguous 1-D '
             'tensors, 1 <= N <= 2147482624, disjoint buffers, inputs in positional '
@@ -74,7 +74,8 @@ def prove(source):
 
 
 # Routing is only a hint; every backend must validate both entire programs.
-ROUTES = {'stack': nonlinear, 'silu': nonlinear, 'sigmoid': nonlinear}
+ROUTES = {'stack': nonlinear, 'silu': nonlinear, 'sigmoid': nonlinear,
+          'layer_norm': layer, 'matmul': matmul, 'mm': matmul}
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,9 @@ def parse_reference(src, width, block):
     require(type(src) is str and src.isascii() and len(src) <= 12000, 'expected ASCII source up to 12000 characters')
     tree = ast.parse(src)
     for node in ast.walk(tree):
+        if isinstance(node, ast.MatMult):
+            require(width is None, 'width only applies to reductions and RMSNorm')
+            return Special(matmul, matmul.parse_reference(src))
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ROUTES:
             require(width is None, 'width only applies to reductions and RMSNorm')
             backend = ROUTES[node.func.attr]

@@ -1,0 +1,49 @@
+-- Logical last-axis LayerNorm, with population (not sample) variance.
+def deviation (x : Nat → R) (n p j : Nat) : R :=
+  x (p*n+j) - refReduce x n p / count n
+
+def variance (x : Nat → R) (n p : Nat) : R :=
+  rowSum (fun j => deviation x n p j * deviation x n p j) n / count n
+
+def spec (x w b : Nat → R) (root : R → R) (n p j : Nat) : R :=
+  deviation x n p j / root (variance x n p + @EPS@) * w j + b j
+
+-- Zero-filling X alone is insufficient: mask again after subtracting the mean.
+def centered (x : Nat → R) (n p j : Nat) : R :=
+  if j < n then load x n p j - kernelReduce x n p / count n else 0
+
+def secondPass (x : Nat → R) (n p : Nat) : R :=
+  tileSum (fun j => centered x n p j * centered x n p j) @B@ / count n
+
+theorem centerEq (x : Nat → R) (n p j : Nat) (shape : 0 < n ∧ n ≤ @B@) :
+    centered x n p j = if j < n then deviation x n p j else 0 := by
+  unfold centered load addr deviation
+  rw [reduced x n p shape]
+  split <;> rfl
+
+theorem varianceEq (x : Nat → R) (n p : Nat) (shape : 0 < n ∧ n ≤ @B@) :
+    secondPass x n p = variance x n p := by
+  unfold secondPass variance
+  rw [← padding _ n @B@ shape.2]
+  apply congrArg (fun f => tileSum f @B@ / count n)
+  funext j
+  rw [centerEq x n p j shape]
+  split <;> grind
+
+def paramLoad (v : Nat → R) (n j : Nat) : R := if j < n then v j else 0
+
+def stored (x w b : Nat → R) (root : R → R) (n p j : Nat) : R :=
+  @OUTPUT@
+
+theorem correct (x w b : Nat → R) (root : R → R) (m n p j : Nat)
+    (hp : p < m) (hj : j < n) (shape : 0 < n ∧ n ≤ @B@) :
+    ∃ q k, q < m ∧ k < @B@ ∧ k < n ∧ addr n q k = p*n+j ∧
+      stored x w b root n q k = spec x w b root n p j ∧
+      ∀ u v, u < m → v < @B@ → v < n → addr n u v = p*n+j → u = q ∧ v = k := by
+  refine ⟨p, j, hp, by omega, hj, rfl, ?_, ?_⟩
+  · unfold stored spec paramLoad
+    rw [varianceEq x n p shape, centerEq x n p j shape]
+    simp only [ite_eq_left hj]
+    grind
+  · intro u v _ _ ha e
+    exact unique n u p v j ha hj e

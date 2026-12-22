@@ -1,0 +1,153 @@
+import Std
+set_option autoImplicit false
+set_option warningAsError true
+open Lean.Grind
+
+def bm : Nat := @BM@
+def bn : Nat := 32
+def bk : Nat := 32
+def tiles (n b : Nat) := (n + (b-1)) / b
+def addr (i stride j : Nat) := i * stride + j
+def active (i j m n : Nat) := i < m ∧ j < n
+instance (i j m n : Nat) : Decidable (active i j m n) := by unfold active; infer_instance
+
+theorem launch (p n b : Nat) (hb : 0 < b) : p < tiles n b ↔ p*b < n := by
+  unfold tiles
+  rw [Nat.lt_div_iff_mul_lt hb, Nat.add_sub_cancel]
+
+theorem enough (n b : Nat) (hb : 0 < b) : n ≤ tiles n b * b := by
+  exact Nat.le_of_not_gt (fun h => Nat.lt_irrefl _ ((launch _ n b hb).mpr h))
+
+theorem inside (i j m n : Nat) (h : active i j m n) : addr i n j < m*n := by
+  have hm := Nat.mul_le_mul_right n h.1
+  rw [Nat.succ_mul] at hm
+  unfold addr
+  have := h.2
+  omega
+
+theorem injective (i j u v n : Nat) (hj : j < n) (hv : v < n)
+    (eq : addr i n j = addr u n v) : i = u ∧ j = v := by
+  have hi : i = u := by
+    rcases Nat.lt_trichotomy i u with lt | eq' | gt
+    · have := inside i j u n ⟨lt,hj⟩
+      unfold addr at *
+      omega
+    · exact eq'
+    · have := inside u v i n ⟨gt,hv⟩
+      unfold addr at *
+      omega
+  subst u
+  unfold addr at eq
+  omega
+
+def lane (p l n b : Nat) := p < tiles n b ∧ l < b
+
+theorem padded (p l n b : Nat) (hb : 0 < b) (h : lane p l n b) : addr p b l < n+b := by
+  have := (launch p n b hb).mp h.1
+  have := h.2
+  unfold addr
+  omega
+
+def safe (i j m n : Nat) := addr i n j < 2147483648 ∧ (active i j m n → addr i n j < m*n)
+
+theorem bounded (i j m n a b : Nat) (hi : i < m+a) (hj : j < n+b)
+    (bound : (m+a)*(n+b) ≤ 2147483648) : safe i j m n := by
+  refine ⟨?_, inside i j m n⟩
+  have := inside i j (m+a) (n+b) ⟨hi,hj⟩
+  have := Nat.mul_le_mul_left i (Nat.le_add_right n b)
+  unfold addr at *
+  omega
+
+-- A dot product pairs one row lane, one column lane and one inner lane.
+theorem safety (m n k p q t x y z : Nat)
+    (hr : lane p x m bm) (hc : lane q y n bn) (hs : lane t z k bk)
+    (ha : (m+bm)*(k+bk) ≤ 2147483648) (hb : (k+bk)*(n+bn) ≤ 2147483648)
+    (ho : (m+bm)*(n+bn) ≤ 2147483648) :
+    let r := addr p bm x
+    let c := addr q bn y
+    let s := addr t bk z
+    safe r s m k ∧ safe s c k n ∧ safe r c m n := by
+  have r := padded _ _ _ _ (by decide : 0 < bm) hr
+  have c := padded _ _ _ _ (by decide : 0 < bn) hc
+  have s := padded _ _ _ _ (by decide : 0 < bk) hs
+  exact ⟨bounded _ _ _ _ _ _ r s ha, bounded _ _ _ _ _ _ s c hb, bounded _ _ _ _ _ _ r c ho⟩
+
+variable {R : Type} [Field R]
+
+def reduce (f : Nat → R) : Nat → R
+  | 0 => 0
+  | n+1 => reduce f n + f n
+
+def loop (f : Nat → R) (b : Nat) : Nat → R
+  | 0 => 0
+  | t+1 => loop f b t + reduce (fun z => f (addr t b z)) b
+
+theorem appendSum (f : Nat → R) (s b : Nat) :
+    reduce f s + reduce (fun j => f (s+j)) b = reduce f (s+b) := by
+  induction b with
+  | zero => simp [reduce]; grind
+  | succ b ih =>
+    rw [reduce, Nat.add_succ, reduce, ← ih]
+    grind
+
+theorem flatten (f : Nat → R) (b t : Nat) : loop f b t = reduce f (t*b) := by
+  induction t with
+  | zero => simp [loop, reduce]
+  | succ t ih => rw [loop, ih, Nat.succ_mul]; exact appendSum f (t*b) b
+
+theorem unpad (f : Nat → R) (k len : Nat) (h : k ≤ len) :
+    reduce (fun s => if s < k then f s else 0) len = reduce f k := by
+  induction h with
+  | refl =>
+    suffices ∀ i, i ≤ k → reduce (fun s => if s < k then f s else 0) i = reduce f i from
+      this k (by omega)
+    intro i
+    induction i with
+    | zero => intro; rfl
+    | succ i ih => intro hi; rw [reduce, reduce, ih (by omega), ite_eq_left (by omega)]
+  | @step n h ih => rw [reduce, ih, ite_eq_right (Nat.not_lt_of_ge h)]; grind
+
+def load (a : Nat → R) (i j m n : Nat) := if active i j m n then a (addr i n j) else 0
+
+def kernel (a b : Nat → R) (m n k r c : Nat) :=
+  loop (fun s => load a r s m k * load b s c k n) bk (tiles k bk)
+
+def spec (a b : Nat → R) (n k i j : Nat) := reduce (fun s => a (i*k+s) * b (s*n+j)) k
+
+theorem value (a b : Nat → R) (m n k i j : Nat) (h : active i j m n) :
+    kernel a b m n k i j = spec a b n k i j := by
+  unfold kernel spec
+  rw [flatten, ← unpad _ k _ (enough k bk (by decide))]
+  apply congrArg (fun f => reduce f (tiles k bk * bk))
+  funext s
+  unfold load active addr
+  by_cases hs : s < k
+  · simp [h.1, h.2, hs]
+  · simp [hs]; grind
+
+theorem cover (i m b : Nat) (hi : i < m) (hb : 0 < b) :
+    ∃ p x, lane p x m b ∧ addr p b x = i := by
+  refine ⟨i/b, i%b, ⟨(launch _ _ _ hb).mpr (Nat.lt_of_le_of_lt (Nat.div_mul_le_self i b) hi),
+    Nat.mod_lt i hb⟩, ?_⟩
+  unfold addr
+  rw [Nat.mul_comm, Nat.div_add_mod]
+
+def writes (p x q y m n dst : Nat) :=
+  lane p x m bm ∧ lane q y n bn ∧ active (addr p bm x) (addr q bn y) m n ∧
+  addr (addr p bm x) n (addr q bn y) = dst
+
+theorem correct (a b : Nat → R) (m n k i j : Nat) (h : active i j m n) :
+    ∃ p x q y, writes p x q y m n (i*n+j) ∧
+      kernel a b m n k (addr p bm x) (addr q bn y) = spec a b n k i j ∧
+      ∀ u v w z, writes u v w z m n (i*n+j) → u = p ∧ v = x ∧ w = q ∧ z = y := by
+  obtain ⟨p,x,hp,hr⟩ := cover i m bm h.1 (by decide)
+  obtain ⟨q,y,hq,hc⟩ := cover j n bn h.2 (by decide)
+  refine ⟨p,x,q,y,⟨hp,hq,by rw [hr,hc]; exact h,by rw [hr,hc]; rfl⟩,?_,?_⟩
+  · rw [hr,hc]; exact value a b m n k i j h
+  · rintro u v w z ⟨hu,hw,ha,eq⟩
+    obtain ⟨er,ec⟩ := injective _ _ i j n ha.2 h.2 eq
+    obtain ⟨eu,ev⟩ := injective _ _ _ _ bm hu.2 hp.2 (er.trans hr.symm)
+    obtain ⟨ew,ez⟩ := injective _ _ _ _ bn hw.2 hq.2 (ec.trans hc.symm)
+    exact ⟨eu,ev,ew,ez⟩
+#print axioms safety
+#print axioms correct
