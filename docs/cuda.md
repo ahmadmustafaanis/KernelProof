@@ -10,7 +10,7 @@ Pass one ASCII `[extern "C"] __global__ void` function of at most 12,000 charact
 
 ## Synchronized block reductions and RMSNorm
 
-`examples/cuda_fixed.cu` contains the complete standalone kernels, and `examples.cuda.CASES` pairs each definition with its PyTorch reference. The PyTorch grammar and arithmetic assumptions are the same as for [row reductions](../README.md#row-reductions-and-rmsnorm). Use contiguous `X[M,N]`, optional per-column `W[N]`, fresh `Out[M]` (scalar reduction) or `Out[M,N]` (RMSNorm), then `int N`. Launch `<<<M, block>>>` with `block` matching the literal shared array size, a power of two from 32 to 1024. `M >= 1`, `1 <= N <= block`, `M*N + block <= 2^31`. Setting `width` specializes the theorem to that width. Input loads without a mask require explicit `width=block`.
+`examples/cuda_fixed.cu` contains the complete standalone kernels, and `examples.cuda.CASES` pairs each definition with its PyTorch reference. The PyTorch grammar and arithmetic assumptions are the same as for [row reductions](triton.md#row-reductions-and-rmsnorm). Use contiguous `X[M,N]`, optional per-column `W[N]`, fresh `Out[M]` (scalar reduction) or `Out[M,N]` (RMSNorm), then `int N`. Launch `<<<M, block>>>` with `block` matching the literal shared array size, a power of two from 32 to 1024. `M >= 1`, `1 <= N <= block`, `M*N + block <= 2^31`. Setting `width` specializes the theorem to that width. Input loads without a mask require explicit `width=block`.
 
 ```cuda
 extern "C" __global__ void row_sum(const float* x, float* out, int n) {
