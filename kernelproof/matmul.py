@@ -2,7 +2,7 @@
 import ast as a
 from pathlib import Path
 
-from .frontend import RESERVED, Unsupported, call, function, named, require, zero
+from .frontend import RESERVED, Unsupported, call, function, named, reject_underflow, require, zero
 
 
 def parse_reference(src: str):
@@ -170,6 +170,7 @@ def _kernel(src):
     tree = a.parse(src)
     require(sum(1 for _ in a.walk(tree)) <= 600 and len(tree.body) == 1
             and isinstance(tree.body[0], a.FunctionDef), 'provide one small Triton function')
+    reject_underflow(src, tree)
     f = tree.body[0]
     args = f.args
     require(len(f.decorator_list) == 1 and _attr(f.decorator_list[0], 'triton', 'jit')

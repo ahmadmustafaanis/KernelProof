@@ -1,6 +1,7 @@
 """Fail-closed Python AST recognizer. No user names or text reach Lean."""
 import ast as a
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 import operator
 
 
@@ -14,11 +15,23 @@ def require(condition, message, node=None):
         raise Unsupported(f'line {line}: {message}' if line else message)
 
 
+def reject_underflow(src, tree):
+    """AST float values can erase a nonzero padding literal such as 1e-999."""
+    for node in a.walk(tree):
+        if isinstance(node, a.Constant) and type(node.value) is float and node.value == 0:
+            try:
+                require(Decimal(a.get_source_segment(src, node)) == 0,
+                        'nonzero decimal rounds to zero; use exact padding', node)
+            except InvalidOperation as exc:
+                raise Unsupported('malformed decimal') from exc
+
+
 def function(src, kernel, length='N'):
     require(type(src) is str and src.isascii() and len(src) <= 12000,
             'expected ASCII source up to 12000 characters')
     tree = a.parse(src)
     require(sum(1 for _ in a.walk(tree)) <= 600, 'AST too large')
+    reject_underflow(src, tree)
     require(len(tree.body) == 1 and isinstance(tree.body[0], a.FunctionDef),
             'provide one function, without imports or launcher')
     f = tree.body[0]

@@ -35,6 +35,14 @@ class AdvancedCoverage(unittest.TestCase):
                 self.assertEqual(run.kernel, candidate, run)
                 self.assertEqual([step.result.status for step in run.trace], ['unsupported', 'proved'])
 
+    def test_decimal_underflow(self):
+        # Never treat a nonzero exact literal as mathematical zero on the
+        # strength of CPython rounding its token during AST construction.
+        for name in ('RoPE', 'SwiGLU', 'LayerNorm', 'Tiled matmul', 'FlashAttention'):
+            ref, kernel = CASES[name]
+            self.assertIn('0.)', kernel)
+            self.assertEqual(check(ref, kernel.replace('0.)', '1e-999)')).status, 'unsupported')
+
     def test_distributed_includes_host_and_local_kernel(self):
         reference, kernel = CASES['Distributed attention']
         self.assertIn('dist.all_gather(', reference)
